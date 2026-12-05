@@ -12,6 +12,41 @@ before the simulated robot is allowed to act.
 The hackathon implementation uses only an SO-101 digital twin. Do not connect,
 calibrate, torque-enable, or command the physical SO-101.
 
+## Configuration and commissioning workflow
+
+FrameSafe covers the technical configuration step, not only runtime monitoring.
+Its job is to turn a newly connected or changed robot-sensor pair into a tested,
+versioned, and explicitly approved configuration before simulated motion begins.
+
+1. **Declare:** create a Device Contract for the robot, sensor, expected units,
+   coordinate-frame names, axis conventions, quaternion order, update rate,
+   freshness limit, visibility requirements, and allowed recovery actions.
+2. **Map:** define the transform chain between sensor, camera, fixed reference,
+   robot base, tool, and target. Check that every required transform exists and
+   that the graph has no ambiguous or contradictory paths.
+3. **Calibrate:** ingest calibration results and provenance. FrameSafe records
+   them and checks residuals and expiry; it does not invent or silently alter a
+   clinical calibration.
+4. **Validate:** replay normal motion and inject semantic faults in Antioch to
+   prove that valid data reaches the simulated controller and invalid or
+   unverifiable data is stopped.
+5. **Approve:** freeze the Device Contract, calibration evidence, policy
+   version, and test results in Alloy. Only an approved configuration may enter
+   the simulated `follow` state. Any material change forces revalidation.
+
+The minimal UI should therefore show a configuration checklist and a clear
+state machine: `UNCONFIGURED -> TESTING -> APPROVED -> ACTIVE`, with
+`REVALIDATE` and `PAUSED` recovery states. The AI may draft fields, explain
+failures, and propose tests, but deterministic checks and a human approval are
+the authority.
+
+For the medical story, this corresponds to a narrow part of the work performed
+around robotic cases: equipment readiness, system setup, tracking-array and
+camera visibility, registration evidence, technical troubleshooting, and case
+documentation. It does not replace patient positioning, implant planning,
+registration performed under the product workflow, sterile technique, surgeon
+judgment, or the accountable clinical specialist.
+
 ## Bottleneck
 
 Robotics teams lack a fast, repeatable way to prove that a new or changed sensor
@@ -231,4 +266,3 @@ Acceptable wording:
 > Robots can tell when a sensor disconnects, but not always when a connected
 > sensor is confidently wrong. Protocols move data. FrameSafe proves it still
 > means what the robot thinks it means.
-
