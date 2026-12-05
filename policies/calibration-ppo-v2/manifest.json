@@ -1,0 +1,32 @@
+{
+  "simulation_only": true,
+  "experimental_not_promoted": true,
+  "source_commit": "649fe22",
+  "antioch_run_id": "3c678a8cf7d14cf8909e9b229fe8d71c",
+  "policy_run_id": "calibration-ae3f09b59bfe",
+  "torch_version_at_training": "2.11.0+cu130",
+  "stable_baselines3_version": "2.9.2",
+  "steps": 131072,
+  "training_seed": 41,
+  "observation_size": 45,
+  "actions": [
+    "+X",
+    "+Y",
+    "+Z",
+    "-X",
+    "-Y",
+    "-Z",
+    "validate",
+    "pause"
+  ],
+  "checkpoints": {
+    "policy.zip": {
+      "bytes": 207591,
+      "sha256": "2138fef15345711723dc1305e232b84d826d70965c47e37f7c8c22652dc90685"
+    },
+    "untrained.zip": {
+      "bytes": 78777,
+      "sha256": "6f78f7ec4330730b144552d5f2cc8c53216bac41e04cba31c023ec44c180c262"
+    }
+  }
+}

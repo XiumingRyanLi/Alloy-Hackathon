@@ -47,8 +47,9 @@ training budget, recorded in `experiments/calibration-v2.json`. Seeds 10001-1004
 were inspected in that investigation and are a regression set, not a blind
 model-selection test. Success geometry and thresholds stayed unchanged.
 
-Local raw results/checkpoints live under `recordings/` and are intentionally
-not committed. Actual JSON/MCAP evidence has been uploaded and read-verified
+The two small frozen checkpoints are bundled under `policies/calibration-ppo-v2/`
+with SHA-256 provenance; start with `PPO_BRIEF.md`. Full raw results/checkpoints
+also live under ignored `recordings/`. Actual JSON/MCAP evidence was read-verified
 in Alloy under `uploads/sdk-uploads/framesafe/runs/` for:
 
 - `calibration-b781ecededea` (rejected short CPU run);
@@ -65,7 +66,7 @@ modified. Its task is different; it is not calibration training evidence.
 ```bash
 uv sync --extra learning
 uv run --extra learning python -m framesafe_learning.demo \
-  --policy recordings/calibration-gpu-v2/policy.zip \
+  --policy policies/calibration-ppo-v2/policy.zip \
   --menagerie /absolute/path/to/mujoco_menagerie --port 8090
 ```
 
@@ -104,7 +105,7 @@ uv run --extra learning python -m framesafe_learning.train \
   --contract experiments/calibration-v2.json --output recordings/new-training
 
 uv run --extra learning python -m framesafe_learning.train \
-  --policy recordings/calibration-gpu-v2/policy.zip \
+  --policy policies/calibration-ppo-v2/policy.zip \
   --robots chain5 panda ur5e tidybot --episodes 40 --seed-start 30001 \
   --menagerie /absolute/path/to/mujoco_menagerie --output recordings/cross-robot
 ```

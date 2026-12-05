@@ -23,6 +23,11 @@ Read [PROJECT_CONTEXT.md](PROJECT_CONTEXT.md) before implementation.
 
 Hackathon implementation in progress.
 
+For the trained PPO experiment, start with **[PPO_BRIEF.md](PPO_BRIEF.md)**.
+This branch includes the code, GPU-trained/untrained checkpoints, complete
+per-episode comparison table and launch commands. The policy remains
+experimental: learning was demonstrated, reliability superiority was not.
+
 ## Break My Calibration
 
 Launch `./scripts/start-room orthopaedic_theatre` and open the browser viewer.
