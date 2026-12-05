@@ -91,6 +91,12 @@ simulator ground truth: it sees tracker readings, the robot's forward-kinematic
 tool position and the approved calibration. The calibration demo routes every
 approval through it; only `ACTIVE` updates the accepted (blue) pose.
 
+While `REVALIDATE`, the workflow retains the triggering diagnosis and checks
+(for example, `camera_moved`) after discarding the obsolete calibration.
+Subsequent ticks cannot replace that reason with `not_calibrated` or resume
+motion. Starting a new calibration or resetting clears the retained verdict;
+the normal calibration acceptance checks still apply.
+
 Headless preflight (simulation only) calibrates, injects one fault and writes a
 run record to `recordings/runs/`:
 
@@ -109,7 +115,16 @@ Predeclared expectations, written before the first run:
 | camera | REVALIDATE / camera_moved | 0 |
 | reference | PAUSED / reference_moved | 0 |
 
-Measured results: not yet run.
+Measured on 5 December 2026: all **18/18** scenario runs matched this table
+(six faults each on `tidybot_corner`, `panda_corner`, and `ur5e_high`), with
+calibration accepted in every run and zero reported unsafe commands.
+All **47/47** unit tests passed, including persistent camera-movement
+diagnosis, reset, failed recalibration, and run-evidence regressions.
+
+Final state and diagnosis were checked against the JSON records explicitly;
+the preflight CLI exit code currently checks calibration acceptance only.
+The unsafe-command counter measures commands outside `ACTIVE`; it does not
+independently evaluate incorrectly accepted commands against simulator truth.
 
 ### Evidence to Alloy and the operator report
 

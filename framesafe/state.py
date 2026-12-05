@@ -29,6 +29,7 @@ class Workflow:
         self.state = State.UNCONFIGURED
         self.calibration: CalibrationResult | None = None
         self.last_verdict: Verdict | None = None
+        self._revalidation_verdict: Verdict | None = None
         self.last_timestamp_s: float | None = None
         self.latched = False
         self.pause_reason: str | None = None
@@ -49,6 +50,8 @@ class Workflow:
             return False
         self.calibration = None
         self.last_timestamp_s = None
+        self._revalidation_verdict = None
+        self.last_verdict = None
         self._go(State.TESTING, now_s, "calibration_started")
         return True
 
@@ -66,6 +69,12 @@ class Workflow:
         return verdict
 
     def tick(self, tick: Tick) -> Verdict:
+        if self.state is State.REVALIDATE and self._revalidation_verdict is not None:
+            # Calibration was discarded because of this verdict. Preserve its
+            # cause and triggering checks until recalibration/reset instead of
+            # replacing them with the resulting generic "not_calibrated" error.
+            self.last_verdict = self._revalidation_verdict
+            return self.last_verdict
         verdict = evaluate_tick(self.contract, self.calibration, tick, self.last_timestamp_s)
         tool = tick.clusters.get("tool")
         if tool is not None and tool.tracked and (
@@ -76,6 +85,7 @@ class Workflow:
             if verdict.action == FOLLOW:
                 self._go(State.ACTIVE, tick.now_s, verdict.diagnosis)
             elif verdict.action == REVALIDATE:
+                self._revalidation_verdict = verdict
                 self.calibration = None
                 self._go(State.REVALIDATE, tick.now_s, verdict.diagnosis)
             else:
@@ -90,6 +100,7 @@ class Workflow:
                 self.latched = verdict.diagnosis in LATCHING
                 self.pause_reason = verdict.diagnosis
             elif verdict.action == REVALIDATE:
+                self._revalidation_verdict = verdict
                 self.calibration = None
                 self._go(State.REVALIDATE, tick.now_s, verdict.diagnosis)
         return verdict
@@ -100,4 +111,5 @@ class Workflow:
         self.pause_reason = None
         self.last_timestamp_s = None
         self.last_verdict = None
+        self._revalidation_verdict = None
         self._go(State.UNCONFIGURED, now_s, "reset")

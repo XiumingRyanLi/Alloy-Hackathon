@@ -5,6 +5,7 @@ import unittest
 import numpy as np
 
 from framesafe.contract import load_contract
+from framesafe.evidence import RunRecorder
 from framesafe.state import State, Workflow
 from tests.test_gate import REF, TOOL, calibration, reading, tick
 
@@ -94,15 +95,58 @@ class StateTests(unittest.TestCase):
     def test_camera_moved_needs_revalidation(self):
         wf, clock = active()
         shift = np.array((0.05, 0, 0))
-        wf.tick(clock.tick(tool_sensor=TOOL + shift, ref=reading(REF + shift)))
+        cause = wf.tick(clock.tick(tool_sensor=TOOL + shift, ref=reading(REF + shift)))
         self.assertIs(wf.state, State.REVALIDATE)
         self.assertIsNone(wf.calibration)
-        wf.tick(clock.tick())
-        self.assertIs(wf.state, State.REVALIDATE)
+        self.assertEqual(cause.diagnosis, "camera_moved")
+        recorder = RunRecorder(CONTRACT, "test")
+        for _ in range(3):
+            verdict = wf.tick(clock.tick())
+            self.assertIs(wf.state, State.REVALIDATE)
+            self.assertFalse(wf.may_act)
+            self.assertEqual(verdict.to_dict(), cause.to_dict())
+            self.assertEqual(wf.last_verdict.diagnosis, "camera_moved")
+            recorder.observe(clock.t, wf.state, verdict, commanded=wf.may_act)
+        self.assertEqual(recorder.finish()["metrics"]["final_diagnosis"], "camera_moved")
         self.assertTrue(wf.start_calibration(2.0))
+        self.assertIsNone(wf.last_verdict)
         wf.calibration_result(calibration(), 2.5)
         wf.tick(clock.tick())
         self.assertIs(wf.state, State.ACTIVE)
+        self.assertEqual(wf.last_verdict.diagnosis, "ok")
+
+    def test_camera_cause_retained_after_paused_transition(self):
+        wf, clock = active()
+        wf.tick(clock.tick(tool_sensor=None, tool=reading(tracked=False)))
+        self.assertIs(wf.state, State.PAUSED)
+        shift = np.array((0.05, 0, 0))
+        wf.tick(clock.tick(tool_sensor=TOOL+shift, ref=reading(REF+shift)))
+        self.assertIs(wf.state, State.REVALIDATE)
+        verdict = wf.tick(clock.tick())
+        self.assertEqual(verdict.diagnosis, "camera_moved")
+        self.assertEqual(verdict.action, "revalidate")
+        self.assertFalse(wf.may_act)
+
+    def test_reset_clears_revalidation_cause(self):
+        wf, clock = active()
+        shift = np.array((0.05, 0, 0))
+        wf.tick(clock.tick(tool_sensor=TOOL+shift, ref=reading(REF+shift)))
+        wf.reset(clock.t)
+        self.assertIsNone(wf.last_verdict)
+        verdict = wf.tick(clock.tick())
+        self.assertEqual(verdict.diagnosis, "not_calibrated")
+        self.assertIs(wf.state, State.UNCONFIGURED)
+
+    def test_failed_recalibration_replaces_old_cause(self):
+        wf, clock = active()
+        shift = np.array((0.05, 0, 0))
+        wf.tick(clock.tick(tool_sensor=TOOL+shift, ref=reading(REF+shift)))
+        self.assertTrue(wf.start_calibration(clock.t))
+        wf.calibration_result(calibration(heldout=0.01), clock.t+0.1)
+        self.assertEqual(wf.last_verdict.diagnosis, "heldout_error")
+        self.assertIs(wf.state, State.PAUSED)
+        self.assertFalse(wf.may_act)
+        self.assertEqual(wf.tick(clock.tick()).diagnosis, "not_calibrated")
 
     def test_transitions_logged(self):
         wf, _ = active()
