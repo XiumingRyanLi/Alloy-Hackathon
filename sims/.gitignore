@@ -1,0 +1,6 @@
+.venv/
+tmr_ros1/
+cache/
+__pycache__/
+snaps*/
+*.log
