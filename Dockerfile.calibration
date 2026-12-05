@@ -1,0 +1,7 @@
+FROM antioch-engine/isaac-sim-6.0.1:0.5.748
+ENV ANTIOCH_PROJECT_DIR=/workspace/project
+WORKDIR /workspace/project
+# No local Docker installation is required. Build happens inside Antioch.
+RUN python -m pip install --no-cache-dir mujoco==4.1.0 gymnasium==1.4.0 stable-baselines3==2.9.2 scipy
+RUN python -m pip install --no-cache-dir --force-reinstall --no-deps mujoco==4.1.0 mujoco-core==4.1.0 mujoco-studio==4.1.0
+RUN python -c "import mujoco; print(mujoco.__version__)"

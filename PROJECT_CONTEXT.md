@@ -4,6 +4,17 @@ Read this file before designing, coding, testing, or pitching the project.
 
 ## Product
 
+### Implemented learning experiment (5 December 2026)
+
+See `framesafe_learning/README.md` and `experiments/calibration-results.json`.
+An experimental PPO next-probe selector has now trained for 131072 steps on
+an actual Antioch GPU and been evaluated unchanged on four unseen robot
+configurations. Alloy holds real JSON/MCAP experiment evidence. This does not
+mean every item in the original MVP below is complete. Policy promotion is
+withheld because recovery reliability did not match the scripted baseline.
+The live learning bench is separate from the medical dashboard and remains
+simulation-only. Do not present it as universal calibration or clinical safety.
+
 FrameSafe is an AI-assisted, simulation-tested commissioning, calibration, and
 recovery tool for robot-sensor integrations. It actively discovers how a robot
 and sensor relate, then verifies that they agree about units, coordinate frames,

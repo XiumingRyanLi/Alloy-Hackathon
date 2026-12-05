@@ -1,0 +1,17 @@
+{
+  "task": "cross_robot_active_eye_to_hand_position_calibration",
+  "simulation_only": true,
+  "antioch_run_id": "3c678a8cf7d14cf8909e9b229fe8d71c",
+  "candidate_run_id": "calibration-ae3f09b59bfe",
+  "actual_cuda_steps": 131072,
+  "gpu": "NVIDIA RTX PRO 6000 Blackwell Server Edition",
+  "evaluation": {"seed_start": 30001, "episodes_per_robot": 40, "robots": ["chain5", "panda", "ur5e", "tidybot"], "total_episodes": 160, "recoverable_episodes": 112, "deliberately_invalid_episodes": 48},
+  "baseline_metrics": {"recoveries": 97, "mean_moves_success": 9.0, "oracle_false_passes": 0},
+  "candidate_metrics": {"recoveries": 94, "mean_moves_success": 5.0, "oracle_false_passes": 0},
+  "information_gain_metrics": {"recoveries": 95, "mean_moves_success": 5.0, "oracle_false_passes": 0},
+  "untrained_metrics": {"recoveries": 0, "oracle_false_passes": 0},
+  "decision": "inconclusive",
+  "promoted": false,
+  "reason": "Learning is demonstrated relative to untrained weights, but reliability superiority/non-inferiority versus scripted controls is not established; the strict promotion rule was not met.",
+  "missing_evidence": ["generalization beyond the four declared test adapters", "physical or clinical validation", "vision-based calibration"]
+}

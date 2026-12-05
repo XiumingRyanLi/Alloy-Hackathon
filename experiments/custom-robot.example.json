@@ -1,0 +1,8 @@
+{
+  "robot_id": "my_unseen_robot",
+  "sensor_mode": "external_position3d",
+  "xml": "/absolute/path/to/standalone_robot.xml",
+  "tool_body": "tool_link",
+  "tool_offset_m": [0.0, 0.0, 0.1],
+  "arm_joints": ["joint1", "joint2", "joint3", "joint4", "joint5", "joint6"]
+}

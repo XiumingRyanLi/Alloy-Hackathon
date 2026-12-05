@@ -1,0 +1,21 @@
+schema_version: 6
+id: framesafe-calibration-akhil-v1
+name: FrameSafe cross-robot calibration learning
+organization_id: org_HnzN6KJUhcYpReO2
+scenario_paths: [cloud_scenarios]
+services:
+  sim:
+    build:
+      context: .
+      dockerfile: Dockerfile.calibration
+    resources:
+      gpu: rtx-pro-6000
+    sync:
+      - source: framesafe_learning
+        target: /workspace/project/framesafe_learning
+      - source: sims/frame_diagnosis.py
+        target: /workspace/project/sims/frame_diagnosis.py
+      - source: cloud_scenarios
+        target: /workspace/project/cloud_scenarios
+      - source: experiments
+        target: /workspace/project/experiments

@@ -1,0 +1,20 @@
+{
+  "task": "cross_robot_active_eye_to_hand_position_calibration",
+  "version": "calibration-v2-budget",
+  "baseline_run_id": "calibration-b781ecededea",
+  "candidate_run_id": null,
+  "simulation_only": true,
+  "observation": "The 32768-step training run accepted 997 of 3615 training episodes, but greedy evaluation repeatedly selected coplanar X/Z moves and failed the excitation check. Candidate was rejected, not deployed.",
+  "evidence": [{"mission_id": "calibration-b781ecededea", "signals": ["trace.action", "reason", "accepted"], "finding": "Repeated validation with insufficient_excitation; stochastic training success did not imply a working greedy policy."}],
+  "intervention": {"type": "training_budget", "single_major_change": "Increase PPO training from 32768 to 131072 steps; same environment, reward and hyperparameters."},
+  "training": {"seed": 41, "steps": 131072, "max_wall_seconds": 600, "robot_families": ["chain4", "chain6", "chain7"]},
+  "evaluation": {
+    "regression_seed_start": 10001, "episodes_per_robot": 40,
+    "regression_status": "Already inspected for v1; not a blind test for model selection.",
+    "additional_blind_seed_start": 30001,
+    "robots": ["chain5", "panda", "ur5e", "tidybot"],
+    "baselines": ["fixed", "information_gain", "untrained"],
+    "success_geometry": "Unchanged: 4 held-out poses and two known reference arrays, max error below 3 mm.",
+    "promotion": "At least 80% recoverable success, not below fixed; at least 15% fewer moves on paired successes; zero oracle false passes and joint-limit violations. Report heuristic comparison even if it wins."
+  }
+}

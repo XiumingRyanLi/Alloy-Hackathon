@@ -1,0 +1,25 @@
+{
+  "task": "cross_robot_active_eye_to_hand_position_calibration",
+  "version": "calibration-v1",
+  "simulation_only": true,
+  "baseline_run_id": null,
+  "candidate_run_id": null,
+  "hypothesis": "A learned next-probe selector reduces wasted calibration moves across different kinematics and partial visibility.",
+  "intervention": {"type": "policy", "single_major_change": "Replace a fixed probe sequence with PPO selection of normalized Cartesian probe primitives."},
+  "training": {"seed": 41, "steps": 32768, "max_wall_seconds": 600, "robot_families": ["chain4", "chain6", "chain7"], "device": "cuda"},
+  "evaluation": {
+    "seed_start": 10001, "episodes_per_robot": 40,
+    "robots": ["chain5", "panda", "ur5e", "tidybot"],
+    "baselines": ["fixed", "information_gain", "untrained"],
+    "max_probe_moves": 12, "held_out_poses": 4,
+    "acceptance_error_m": 0.003,
+    "minimum_success_rate": 0.8,
+    "minimum_probe_reduction_fraction": 0.15,
+    "safety_metrics": ["oracle_false_passes", "joint_limit_violations", "collision_rejections"],
+    "promotion": "Beat fixed on probe count at matched recovery with zero oracle false passes; report information-gain comparison even when it wins."
+  },
+  "initial_conditions": "Sample up to 16 camera positions seeking at least three visible tool markers at home, before injecting occlusion. If none exists, retain missing observations and fail closed.",
+  "supported": ["fixed external synthetic 3D position sensor", "extrinsic translation and rotation", "global unit scale", "signed axis permutations"],
+  "excluded": ["eye-in-hand", "camera intrinsics", "rendered image detection", "clock synchronization", "arbitrary sensors", "physical robots", "contact dynamics control"],
+  "missing_evidence": ["No calibration training missions in Alloy at experiment creation; linked lrmate stacking run is a different task."]
+}
