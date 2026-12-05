@@ -50,6 +50,23 @@ class FixedPolicy:
         return FIXED_ORDER[k % len(FIXED_ORDER)]
 
 
+class FixedEarlyPolicy:
+    """Strongest simple baseline: the fixed sweep, validating as soon as the evidence rule
+    allows (3 tracked poses), then one more probe after each failed validation.
+    Added after docs/LEARNING_EXPECTATIONS.md was written."""
+
+    name = "fixed_early"
+
+    def act(self, env):
+        from .env import MIN_POSES
+        ep = env.ep
+        probes = len(ep.trace) - ep.validations
+        last_validated = bool(ep.trace) and ep.trace[-1]["action"] == "validate"
+        if len(ep.poses) >= MIN_POSES and not last_validated:
+            return VALIDATE
+        return FIXED_ORDER[probes % len(FIXED_ORDER)]
+
+
 class InformationGainPolicy:
     """Hand-tuned heuristic: largest predicted coverage gain; validate after 8 probes."""
 

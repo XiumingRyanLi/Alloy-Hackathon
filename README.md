@@ -1,6 +1,6 @@
 # FrameSafe
 
-**Plug a camera into any robot and FrameSafe works out how they relate. It does this safely, from evidence, and in about half the moves.**
+**Put a tracker next to a robot and FrameSafe works out how the two relate by moving the arm and watching. It approves the result only on held-out evidence, and records every run in Alloy.**
 
 When you put a new sensor on a robot, nobody proves that the robot reads its data correctly. A tracker can stay connected and stream data that looks plausible while it uses the wrong units, the wrong frame or a camera that was bumped. Today an integration engineer finds out by hand. FrameSafe turns that work into a tested, recorded and approved configuration before the robot is allowed to act on the data.
 
@@ -15,7 +15,7 @@ flowchart LR
         C["External tracker<br/>random pose, m or mm,<br/>noise, occluders, FOV"]
     end
     P["Learned probe policy<br/>(framesafe_learn)<br/>chooses the next move<br/>or asks to validate"]
-    G["Deterministic authority<br/>fit_transform + 4 held-out poses<br/>&lt; 3 mm, ≥ 3 tracked poses"]
+    G["Deterministic authority<br/>fit_transform + 4 held-out poses<br/>under 3 mm, at least 3 tracked poses"]
     W["FrameSafe gate + state machine<br/>(framesafe)<br/>UNCONFIGURED → TESTING → APPROVED → ACTIVE"]
     A[("Alloy Storage<br/>MCAP + metadata")]
     AN["Antioch cloud<br/>same code as a scenario<br/>on RTX PRO 6000"]
@@ -39,25 +39,32 @@ flowchart LR
 
 ## Results: learned active calibration
 
-Training covered procedural 4-, 6- and 7-joint arms. Evaluation used robots the policy **never trained on**: three new 5-joint arms plus the team's TidyBot, Panda and UR5e theatre scenes. Each robot ran 40 episodes with a new random camera pose, unit (m or mm), noise level and occluders. All policies saw the same seeds.
+**In short:** the RL policy calibrates unseen robots and cameras in about half the moves of a full fixed sweep, with zero false approvals. But a simple rule, *the same sweep, validating as soon as 3 poses are tracked*, does just as well. What makes early stopping safe is the deterministic evidence check, not the learning. The policy discovers that stopping point by itself, and it is not yet better than the rule.
+
+**Local run** (MuJoCo on a laptop, includes the Menagerie robots). Training covered procedural 4-, 6- and 7-joint arms. Evaluation used robots the policy **never trained on**: three new 5-joint arms plus the team's TidyBot, Panda and UR5e theatre scenes. Each robot ran 40 episodes with a new random camera pose, unit (m or mm), noise level and occluders. All policies saw the same seeds.
 
 | Policy | Accepted | Moves per success | vs fixed | Oracle false passes |
 | --- | --- | --- | --- | --- |
 | **Learned (RL)** | 84% | **6.2** | **−53%** | 0 |
 | Fixed ±X ±Y ±Z sweep | 85% | 13.1 | — | 0 |
+| Fixed sweep, validate at 3 poses (`fixed_early`)* | 85% | 6.3 | −52% | 0 |
 | Information-gain heuristic | 84% | 12.0 | −8% | 0 |
-| Random sweep (previous routine) | 85% | 14.1 | +8% | 0 |
+| Random sweep (approximates the previous 14-pose routine) | 85% | 14.1 | +8% | 0 |
+
+\* `fixed_early` was added after the expectations were committed, when review asked for the strongest simple baseline. It ties the learned policy.
+
+**Antioch run** [`debaa87e…`](https://console.antioch.com/scenarios/debaa87ef8874364b5ac6afd6c03540e?org_id=org_HnzN6KJUhcYpReO2) (cloud, procedural held-out 5-joint arms only, 40 episodes × 3 arms): learned **70.8%** accepted vs fixed **74.2%**, 44% fewer moves, 0 oracle false passes. **Not promoted.** Acceptance fell 3.3 points below fixed, outside the 2.5-point limit. The local and cloud runs differ in training randomness. One CEM run is not enough to claim the policy is stable. Its evidence is in Alloy at `framesafe/runs/probe-learning-1796448065085491551/`.
 
 Per robot, the learned policy matched the fixed sweep's acceptance within one episode in 40 on every robot except one held-out 5-joint arm (72% vs 78%). Moves per success were 6.0–6.8 for learned against about 13 for fixed. *Moves* count probes plus the 4 held-out poses. The remaining failures (about 15%) are camera placements that cannot see the tool at all; no policy can recover those.
 
 An *oracle false pass* means the gate accepted a transform that simulator truth says is more than 6 mm wrong somewhere in a 20 cm cube around the workspace. Truth is used **only for this scoring**.
 
-The promotion rule and expectations were committed **before** the full run (`docs/LEARNING_EXPECTATIONS.md`): acceptance within 2.5 points of fixed, at least 15% fewer moves, zero oracle false passes. The learned policy met all three.
+The promotion rule and expectations were committed **before** the full run (`docs/LEARNING_EXPECTATIONS.md`): acceptance within 2.5 points of fixed, at least 15% fewer moves, zero oracle false passes. Locally the learned policy met all three. On Antioch it missed acceptance by 0.8 points and was correctly rejected.
 
 ### What we found (including what went wrong)
 
 - **The RL found a loophole.** In an early run the policy validated after a single probe. It passed the 3 mm held-out check by luck while really being 6.7 mm off: one oracle false pass. Part of the cause was our own bug: generated arms read joint limits in degrees, so probes barely moved. We fixed the bug and added a deterministic evidence rule (at least 3 tracked poses). We did not fix this by retraining the policy. After the fix, 1,659 accepted calibrations had a worst true error of 1.7 mm.
-- **Most of the saving comes from knowing when to stop.** Two or three good probes plus the held-out check are usually enough. The fixed sweep always spends 9. The learned weights favour untried directions and validate once coverage and pose count are sufficient.
+- **Almost all of the saving comes from knowing when to stop, and a simple rule knows too.** Two or three good probes plus the held-out check are usually enough. The fixed sweep always spends 9. The learned weights favour untried directions and validate once coverage and pose count are sufficient.
 - **The hand-written information-gain heuristic did not beat the fixed sweep on acceptance.** Chasing coverage alone drives the beads out of view.
 - **An earlier PPO attempt** on Antioch (run `3c678a8c…`) recovered 65% of episodes against the baseline's 81% and was rejected by its own promotion rule. This version replaces it.
 

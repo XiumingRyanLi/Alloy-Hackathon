@@ -24,7 +24,7 @@ import warnings
 import numpy as np
 
 from .env import CalibrationEnv
-from .policy import (N_PARAMS, FixedPolicy, InformationGainPolicy, JointRandomPolicy, LinearPolicy,
+from .policy import (N_PARAMS, FixedEarlyPolicy, FixedPolicy, InformationGainPolicy, JointRandomPolicy, LinearPolicy,
                      row, run_episode, summarise)
 from .robots import chain_rig, menagerie_rig
 
@@ -119,7 +119,7 @@ def run(out_root: Path, iterations=20, eval_episodes=40, menagerie=False, log=pr
                 robots.append((name, CalibrationEnv(menagerie_rig(name))))
             except Exception as exc:  # Missing assets: report, do not fake.
                 log(json.dumps(dict(event="robot_skipped", robot=name, error=str(exc)[:200])))
-    policies = [policy, FixedPolicy(), InformationGainPolicy(), JointRandomPolicy(7)]
+    policies = [policy, FixedPolicy(), FixedEarlyPolicy(), InformationGainPolicy(), JointRandomPolicy(7)]
     rows = evaluate(policies, robots, eval_episodes, log=log)
     stats = compare(rows)
     per_robot = {name: {p: compare({k: [r for r in v if r["robot"] == name] for k, v in rows.items()})[p]

@@ -17,9 +17,10 @@ import tarfile
 
 def fetch(run_id: str, antioch: str = "antioch", out: Path = Path("outputs")) -> Path:
     target = out / run_id
+    target.mkdir(parents=True, exist_ok=True)
+    archive = target / "alloy-run.tar.gz"  # With one artifact, -o names the file itself.
     subprocess.run([antioch, "scenario", "download", run_id, "--artifact", "alloy-run.tar.gz",
-                    "-o", str(target)], check=True)
-    archive = next(target.glob("alloy-run*"))
+                    "-o", str(archive), "--force"], check=True)
     with tarfile.open(archive) as tar:
         tar.extractall(target, filter="data")
     folder = next(p for p in target.iterdir() if p.is_dir())
