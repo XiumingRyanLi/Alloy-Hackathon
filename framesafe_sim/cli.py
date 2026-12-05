@@ -20,6 +20,12 @@ DEFAULT_SO101_MODEL = Path(
         "~/robotics/models/SO-ARM100/Simulation/SO101/so101_new_calib.xml",
     )
 ).expanduser()
+DEFAULT_THEATRE_GLB = Path(
+    os.environ.get(
+        "FRAMESAFE_THEATRE_GLB",
+        "~/robotics/assets/framesafe/tevy-operating-theatre-v2/operating-theatre-v2-lod0-float.glb",
+    )
+).expanduser()
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -27,6 +33,7 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--room", choices=sorted(ROOMS), default="orthopaedic_theatre")
     parser.add_argument("--robot-xml", type=Path, default=DEFAULT_SO101_MODEL)
     parser.add_argument("--robot-root-body", default="base")
+    parser.add_argument("--visual-glb", type=Path)
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8081)
     parser.add_argument("--smoke-test", action="store_true")
@@ -74,6 +81,17 @@ def main() -> int:
         return 0
 
     room = ROOMS[args.room]
+    visual_glb = args.visual_glb
+    if (
+        visual_glb is None
+        and room.name == "orthopaedic_theatre"
+        and DEFAULT_THEATRE_GLB.exists()
+    ):
+        visual_glb = DEFAULT_THEATRE_GLB
+    if visual_glb is not None:
+        visual_glb = visual_glb.expanduser().resolve()
+        if not visual_glb.exists():
+            raise FileNotFoundError(visual_glb)
     model = load_model(args.robot_xml, room, robot_root_body=args.robot_root_body)
     data = mujoco.MjData(model)
     mujoco.mj_forward(model, data)
@@ -89,6 +107,8 @@ def main() -> int:
         camera_mode=room.camera_mode,
         host=args.host,
         port=args.port,
+        visual_glb=str(visual_glb) if visual_glb is not None else None,
+        hide_from_geom_name=room.floor_geom_name,
     )
     return 0
 

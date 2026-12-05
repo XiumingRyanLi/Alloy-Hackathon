@@ -19,6 +19,7 @@ class RoomDefinition:
     reference_site: str
     target_site: str
     robot_mount_position: tuple[float, float, float]
+    floor_geom_name: str
 
 
 COMMISSIONING_LAB = RoomDefinition(
@@ -31,6 +32,7 @@ COMMISSIONING_LAB = RoomDefinition(
     reference_site="fixed_reference",
     target_site="tracked_target",
     robot_mount_position=(0.08, 0.0, 0.16),
+    floor_geom_name="lab_floor",
     worldbody_xml=r"""
       <light name="lab_key" pos="0 -1 1.8" dir="0 0.5 -1" diffuse="0.9 0.9 0.9"/>
       <geom name="lab_floor" type="plane" size="2 2 0.05" rgba="0.82 0.84 0.86 1"/>
@@ -67,6 +69,7 @@ ORTHOPAEDIC_THEATRE = RoomDefinition(
     reference_site="fixed_reference",
     target_site="tracked_target",
     robot_mount_position=(0.18, 0.0, 0.31),
+    floor_geom_name="or_floor",
     worldbody_xml=r"""
       <light name="or_key" pos="-0.3 0 1.8" dir="0 0 -1" diffuse="1 1 1"/>
       <light name="or_fill" pos="0.7 -0.8 1.2" dir="-0.5 0.5 -1" diffuse="0.45 0.55 0.65"/>
@@ -120,6 +123,7 @@ LAPAROSCOPIC_THEATRE = RoomDefinition(
     reference_site="fixed_reference",
     target_site="tracked_target",
     robot_mount_position=(0.18, 0.0, 0.32),
+    floor_geom_name="lap_floor",
     worldbody_xml=r"""
       <light name="lap_key" pos="-0.25 0 1.7" dir="0 0 -1" diffuse="0.9 0.9 0.95"/>
       <geom name="lap_floor" type="plane" size="2.5 2.5 0.05" rgba="0.76 0.82 0.84 1"/>

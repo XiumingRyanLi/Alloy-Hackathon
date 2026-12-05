@@ -25,15 +25,39 @@ def _rgba(model: mujoco.MjModel, geom_id: int) -> np.ndarray:
 class MujocoViserScene:
     """Render common MuJoCo geom types in a browser and update their poses."""
 
-    def __init__(self, server: viser.ViserServer, model: mujoco.MjModel, data: mujoco.MjData):
+    def __init__(
+        self,
+        server: viser.ViserServer,
+        model: mujoco.MjModel,
+        data: mujoco.MjData,
+        *,
+        hide_from_geom_name: str | None = None,
+    ):
         self.server = server
         self.model = model
         self.data = data
         self.handles: dict[int, object] = {}
         self.site_handles: dict[int, object] = {}
         server.scene.set_up_direction("+z")
+        hide_from_id = (
+            mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_GEOM, hide_from_geom_name)
+            if hide_from_geom_name is not None
+            else -1
+        )
+        hidden_geom_ids: set[int] = set()
+        if hide_from_id >= 0:
+            # Room primitives are emitted first and are named. The imported SO-101
+            # mesh geoms that follow are unnamed, so stop there rather than hiding
+            # the robot together with the procedural room.
+            for geom_id in range(hide_from_id, model.ngeom):
+                geom_name = mujoco.mj_id2name(model, mujoco.mjtObj.mjOBJ_GEOM, geom_id)
+                if geom_name is None:
+                    break
+                hidden_geom_ids.add(geom_id)
 
         for geom_id in range(model.ngeom):
+            if geom_id in hidden_geom_ids:
+                continue
             geom_type = int(model.geom_type[geom_id])
             group = int(model.geom_group[geom_id])
             if geom_type == int(mujoco.mjtGeom.mjGEOM_PLANE) or group > 2:
@@ -142,9 +166,23 @@ def run_browser(
     camera_mode: str,
     host: str,
     port: int,
+    visual_glb: str | None = None,
+    hide_from_geom_name: str | None = None,
 ) -> None:
     server = viser.ViserServer(host=host, port=port, label=title)
-    scene = MujocoViserScene(server, model, data)
+    scene = MujocoViserScene(
+        server,
+        model,
+        data,
+        hide_from_geom_name=hide_from_geom_name if visual_glb is not None else None,
+    )
+    if visual_glb is not None:
+        with open(visual_glb, "rb") as glb_file:
+            server.scene.add_glb(
+                "/visual_environment/operating_theatre",
+                glb_file.read(),
+                wxyz=(0.70710678, 0.70710678, 0.0, 0.0),
+            )
 
     @server.on_client_connect
     def _(client: viser.ClientHandle) -> None:
@@ -155,6 +193,7 @@ def run_browser(
     server.gui.add_markdown(
         f"# {title}\n\n{description}\n\n"
         f"**Calibration topology:** `{camera_mode}`\n\n"
+        f"**Visual asset:** `{visual_glb or 'procedural'}`\n\n"
         "Simulation only. No physical robot is commanded."
     )
 

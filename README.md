@@ -49,3 +49,19 @@ ssh -N -L 8081:127.0.0.1:8081 robotics
 
 These rooms are simulation-only. Room appearance is secondary to their distinct
 calibration topology, observability, fault injection, and held-out evaluation.
+
+The orthopaedic theatre overlays the
+[Tevy Operating Theatre v2](https://tevy.dev/models/operating-theatre) CC0 GLB
+when the prepared asset exists at:
+
+```text
+~/robotics/assets/framesafe/tevy-operating-theatre-v2/operating-theatre-v2-lod0-float.glb
+```
+
+Use `--visual-glb PATH` or `FRAMESAFE_THEATRE_GLB=PATH` for another prepared
+model. The visual GLB is separate from the simple MuJoCo collision/calibration
+geometry, so a high-detail render does not make simulation contacts fragile.
+The Tevy source uses meshopt compression and normalized 16-bit positions; the
+runtime copy has meshopt decoded and positions baked to floats for Viser.
+Keep source URL, version, licence, and checksums beside every downloaded asset;
+do not silently copy third-party binaries into Git.
