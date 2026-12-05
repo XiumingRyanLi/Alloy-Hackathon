@@ -35,6 +35,10 @@ class CalibrationDemo:
         self.actions = deque()
         self.rng = np.random.default_rng(42)
         self.tool = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_SITE, "gripperframe")
+        self.markers = [mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_SITE, f"optical_marker_{c}")
+                        for c in ("red", "green", "blue")]
+        if min(self.markers) < 0:
+            raise ValueError("Calibration requires the red, green and blue tool markers")
         self.camera = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_BODY, "tracking_camera")
         self.reference = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_SITE, "fixed_reference")
         self.origin = model.body_pos[self.camera].copy()
@@ -87,6 +91,10 @@ class CalibrationDemo:
         self.accepted_marker = server.scene.add_icosphere(
             "/calibration/accepted_tool", radius=0.025, color=(45, 125, 255), visible=False
         )
+        self.tracked_frame = server.scene.add_frame(
+            "/calibration/optically_localised_tool", axes_length=0.075,
+            axes_radius=0.003, visible=False,
+        )
         with server.gui.add_folder("Break My Calibration"):
             self.speed_control = server.gui.add_slider(
                 "Max joint speed (deg/s)", min=2.0, max=15.0, step=1.0, initial_value=8.0
@@ -106,14 +114,19 @@ class CalibrationDemo:
                 button = server.gui.add_button(label)
                 button.on_click(lambda _, action=action: self.actions.append(action))
 
-    def observation(self):
+    def marker_observations(self):
         # Ground truth generates the synthetic sensor; it is never supplied to the solver.
         rotation = self.data.xmat[self.camera].reshape(3, 3)
         position = self.data.xpos[self.camera]
-        world = self.data.site_xpos[self.tool].copy()
+        world = self.data.site_xpos[self.markers].copy()
         sensor = (world - position) @ rotation * self.scale
-        sensor += self.rng.normal(0, 0.00015 * self.scale, 3)
+        sensor += self.rng.normal(0, 0.00015 * self.scale, sensor.shape)
         return sensor, world
+
+    def observation(self):
+        sensor, world = self.marker_observations()
+        # Marker offsets have zero centroid, so this reconstructs the tool origin.
+        return sensor.mean(axis=0), world.mean(axis=0)
 
     def begin(self):
         if not self.visible or self.blocked:
@@ -145,10 +158,10 @@ class CalibrationDemo:
         sensor = np.array([s[0] for s in self.samples])
         world = np.array([s[1] for s in self.samples])
         try:
-            candidate = fit_transform(sensor[:10], world[:10])
+            candidate = fit_transform(sensor[:10].reshape(-1, 3), world[:10].reshape(-1, 3))
             scale, rotation, translation = candidate
             predicted = scale * sensor @ rotation.T + translation
-            errors = np.linalg.norm(predicted - world, axis=1)
+            errors = np.linalg.norm(predicted - world, axis=-1)
             heldout = float(np.max(errors[10:]))
             passed = heldout < 0.003
             if passed:
@@ -162,10 +175,12 @@ class CalibrationDemo:
                 f"14 probes · {time.monotonic()-self.started:.1f} s · "
                 f"sensor-to-metre scale: {scale:.6f}"
             )
-            record = dict(round=self.round, approved=passed, fit_points=10,
-                          heldout_points=4, heldout_max_m=heldout,
+            record = dict(round=self.round, approved=passed, fit_poses=10, fit_points=30,
+                          heldout_poses=4, heldout_points=12, heldout_max_m=heldout,
+                          marker_ids=["red", "green", "blue"],
                           scale=scale, rotation=rotation.tolist(), translation=translation.tolist(),
-                          observations=sensor.tolist(), tool_positions=world.tolist())
+                          observations=sensor.tolist(), marker_positions_world=world.tolist(),
+                          tool_positions=world.mean(axis=1).tolist())
             out = Path("recordings/calibration")
             out.mkdir(parents=True, exist_ok=True)
             (out / f"round-{time.time_ns()}.json").write_text(json.dumps(record, indent=2))
@@ -208,7 +223,7 @@ class CalibrationDemo:
             and np.max(np.abs(speed)) < 0.035
         )
         if self.settle_time >= 0.35 and settled:
-            self.samples.append(self.observation())
+            self.samples.append(self.marker_observations())
             self.probe_index += 1
             if self.probe_index == len(self.probes):
                 self.finish()
@@ -260,7 +275,8 @@ class CalibrationDemo:
         while self.actions:
             self.action(self.actions.popleft())
         if self.visible:
-            sensor, world = self.observation()
+            marker_sensor, marker_world = self.marker_observations()
+            sensor, world = marker_sensor.mean(0), marker_world.mean(0)
             scale, rotation, translation = self.estimate
             predicted = scale * sensor @ rotation.T + translation
             self.error_mm = float(np.linalg.norm(predicted - world) * 1000)
@@ -269,6 +285,18 @@ class CalibrationDemo:
             self.line.points = np.array([[world, predicted]], dtype=np.float32)
             if self.approved and self.error_mm < 3:
                 self.accepted_pose = predicted.copy()
+                # Three identified non-collinear points determine the cluster's rigid pose.
+                reconstructed = scale * marker_sensor @ rotation.T + translation
+                template = self.model.site_pos[self.markers]
+                u, _, vt = np.linalg.svd(
+                    (template-template.mean(0)).T @ (reconstructed-reconstructed.mean(0))
+                )
+                correction = np.eye(3)
+                correction[-1, -1] = np.linalg.det(vt.T @ u.T)
+                pose_rotation = vt.T @ correction @ u.T
+                self.tracked_frame.position = predicted
+                self.tracked_frame.wxyz = Rotation.from_matrix(pose_rotation).as_quat()[[3, 0, 1, 2]]
+        self.tracked_frame.visible = self.accepted_pose is not None
         self.ghost.visible = self.visible and self.ever_calibrated
         self.line.visible = self.visible and self.ever_calibrated
         self.accepted_marker.visible = self.accepted_pose is not None
@@ -280,6 +308,7 @@ class CalibrationDemo:
             f"Live tool alignment error: **{self.error_mm:.1f} mm**\n\n"
             f"Probe: {len(self.samples)}/14 · Tracking: {'visible' if self.visible else 'occluded'}\n\n"
             f"Command speed cap: {np.rad2deg(self.max_speed):.0f}°/s · eased motion\n\n"
+            "Optical target: **3 beads — red / green / blue**, rigid asymmetric triangle.\n\n"
             f"{self.result}\n\n"
             "**Red:** naive pose using the last transform, even after a fault. "
             "**Blue:** accepted pose after validation. **Amber:** last accepted pose held during a fault. "

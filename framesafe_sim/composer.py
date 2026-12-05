@@ -82,6 +82,29 @@ def compose_xml(robot_xml: Path, room: RoomDefinition, camera_xml: Path | None =
                       name="gripperframe", pos=attachment.get("pos"), size="0.01")
         ET.SubElement(root.find(".//body[@name='base']"), "site",
                       name="robot_base_frame", size="0.01")
+    # A colour-coded, non-collinear rigid marker cluster centred on the tool frame.
+    # The asymmetric triangle identifies correspondences and its centroid is the TCP.
+    for parent in root.iter("body"):
+        tool_site = parent.find("site[@name='gripperframe']")
+        if tool_site is None:
+            continue
+        cluster = ET.SubElement(parent, "body", name="optical_marker_cluster",
+                                pos=tool_site.get("pos", "0 0 0"),
+                                quat=tool_site.get("quat", "1 0 0 0"))
+        for colour, position, rgba in (
+            ("red", "-0.045 -0.025 0.025", "1 0.04 0.04 1"),
+            ("green", "0.040 -0.015 0.025", "0.04 1 0.08 1"),
+            ("blue", "0.005 0.040 -0.050", "0.04 0.20 1 1"),
+        ):
+            ET.SubElement(cluster, "geom", name=f"optical_bead_{colour}",
+                          type="sphere", pos=position, size="0.009", rgba=rgba,
+                          mass="0", contype="0", conaffinity="0")
+            ET.SubElement(cluster, "geom", name=f"marker_stalk_{colour}",
+                          type="cylinder", fromto="0 0 0 " + position, size="0.002",
+                          rgba="0.15 0.18 0.20 1", mass="0", contype="0", conaffinity="0")
+            ET.SubElement(cluster, "site", name=f"optical_marker_{colour}",
+                          pos=position, size="0.001", rgba=rgba)
+        break
     return ET.tostring(root, encoding="unicode")
 
 

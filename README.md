@@ -29,8 +29,9 @@ Launch `./scripts/start-room orthopaedic_theatre` and open the browser viewer.
 The **Break My Calibration** panel offers a complete deterministic demo:
 
 1. Click **Run calibration / recover**. TidyBot's Kinova arm performs 14 probe poses.
-   Ten measured tool positions fit a sensor-to-world similarity transform;
-   four held-out positions must have less than 3 mm maximum error.
+   Three identified beads (red, green, blue) provide 30 point correspondences
+   across ten fitting poses; 12 points from four held-out poses must have less
+   than 3 mm maximum error.
 2. Click **Bump RealSense camera** and watch the red reconstructed tool position
    diverge. Run calibration again to recover the relationship.
 3. Click **Send millimetres** and repeat. The solver estimates the unit scale
@@ -53,6 +54,17 @@ the fault injector. Automatic fault diagnosis, full orientation/hand-eye
 calibration, learned probe selection, Alloy uploads, Antioch evaluation and
 OpenAI commentary are not connected to this demo yet. The fitted transform
 uses measured probe pairs; simulator camera truth only generates observations.
+
+Each end effector carries a rigid asymmetric RGB bead triangle with 9 mm bead
+radii. Named sites `optical_marker_red`, `optical_marker_green` and
+`optical_marker_blue` supply synthetic camera-frame observations with shape
+`(3, 3)` per pose (colour order R/G/B, XYZ columns). A calibration record has
+shape `(14, 3, 3)` for observations and world marker positions. The bead centroid
+coincides with `gripperframe`; known non-collinear offsets also recover the
+tool's orientation by rigid point registration, displayed as an optical pose
+frame after approval. The beads are visual targets and do not add collision
+shapes or inertia. This is still synthetic 3D marker tracking, not RGB image
+segmentation or RealSense depth processing.
 
 ## MuJoCo environment suite
 
