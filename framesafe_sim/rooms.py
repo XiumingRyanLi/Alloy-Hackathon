@@ -112,9 +112,9 @@ ORTHOPAEDIC_THEATRE = RoomDefinition(
             rgba="0.1 0.9 0.35 1"/>
       <site name="tracked_target" type="sphere" pos="-0.56 0 0.43" size="0.025"
             rgba="0.95 0.15 0.15 1"/>
-      <geom name="tracker_pole" type="cylinder" pos="0.62 -0.72 0.70" size="0.035 0.70"
+      <geom name="tracker_pole" type="cylinder" pos="0.62 -0.72 0.66" size="0.018 0.66"
             rgba="0.28 0.30 0.33 1" contype="0" conaffinity="0"/>
-      <geom name="tracker_boom" type="box" pos="0.32 -0.72 1.37" size="0.32 0.030 0.030"
+      <geom name="tracker_boom" type="box" pos="0.32 -0.72 1.31" size="0.32 0.014 0.014"
             rgba="0.28 0.30 0.33 1" contype="0" conaffinity="0"/>
       <body name="tracking_camera" pos="0.00 -0.72 1.34" euler="1.30 0 0">
         <site name="tracking_camera_frame" type="sphere" size="0.012" rgba="0.1 0.6 1 1"/>

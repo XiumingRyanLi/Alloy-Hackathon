@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import time
+import json
+import struct
 
 import mujoco
 import numpy as np
@@ -10,6 +12,35 @@ import viser
 from scipy.spatial.transform import Rotation
 
 from .calibration import CalibrationDemo
+
+
+def _resize_theatre_bed(glb: bytes) -> bytes:
+    """Resize the named bed node; preserve the source asset and every other node."""
+    chunks = []
+    offset = 12
+    while offset < len(glb):
+        length, kind = struct.unpack_from("<II", glb, offset)
+        payload = glb[offset + 8 : offset + 8 + length]
+        if kind == 0x4E4F534A:
+            document = json.loads(payload)
+            for node in document.get("nodes", []):
+                if node.get("name") != "operating_table":
+                    continue
+                factors = (0.70, 0.65, 0.70)  # glTF uses Y for height.
+                if "matrix" in node:
+                    matrix = np.array(node["matrix"]).reshape(4, 4, order="F")
+                    matrix[:3, :3] = matrix[:3, :3] @ np.diag(factors)
+                    matrix[1, 3] *= factors[1]
+                    node["matrix"] = matrix.flatten(order="F").tolist()
+                else:
+                    node["scale"] = (np.array(node.get("scale", [1, 1, 1])) * factors).tolist()
+                    node.setdefault("translation", [0, 0, 0])[1] *= factors[1]
+            payload = json.dumps(document, separators=(",", ":")).encode()
+            payload += b" " * (-len(payload) % 4)
+        chunks.append(struct.pack("<II", len(payload), kind) + payload)
+        offset += 8 + length
+    body = b"".join(chunks)
+    return struct.pack("<III", 0x46546C67, 2, 12 + len(body)) + body
 
 
 def _rotation_wxyz(matrix: np.ndarray) -> np.ndarray:
@@ -135,7 +166,7 @@ class MujocoViserScene:
             self.label_handles[site_id] = server.scene.add_label(
                 f"/frames/{site_name}/label",
                 site_labels[site_name],
-                position=np.asarray(data.site_xpos[site_id]) + np.array((0.0, 0.0, 0.07)),
+                position=(0.0, 0.0, 0.07),
             )
 
         server.scene.add_grid(
@@ -157,9 +188,6 @@ class MujocoViserScene:
             for site_id, handle in self.site_handles.items():
                 handle.position = np.asarray(self.data.site_xpos[site_id])
                 handle.wxyz = _rotation_wxyz(np.asarray(self.data.site_xmat[site_id]))
-                self.label_handles[site_id].position = (
-                    np.asarray(self.data.site_xpos[site_id]) + (0.0, 0.0, 0.07)
-                )
 
 
 def run_browser(
@@ -185,7 +213,7 @@ def run_browser(
         with open(visual_glb, "rb") as glb_file:
             server.scene.add_glb(
                 "/visual_environment/operating_theatre",
-                glb_file.read(),
+                _resize_theatre_bed(glb_file.read()),
                 wxyz=(0.70710678, 0.70710678, 0.0, 0.0),
             )
 

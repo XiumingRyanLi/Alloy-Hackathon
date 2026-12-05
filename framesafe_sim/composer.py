@@ -51,6 +51,8 @@ def compose_xml(robot_xml: Path, room: RoomDefinition, camera_xml: Path | None =
         filename = mesh.get("file")
         mesh.set("name", mesh.get("name", Path(filename).stem))
         mesh.set("file", str((meshdir / filename).resolve()))
+        # Presentation scale: make the small D435i legible in the room view.
+        mesh.set("scale", "3 3 3")
     for section in ("asset", "default"):
         destination = root.find(section)
         if destination is None:

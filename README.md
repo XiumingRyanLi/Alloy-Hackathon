@@ -101,6 +101,11 @@ The camera currently supplies synthetic 3D tool observations. Its mesh does
 not imply RGB/depth rendering or a marker detector; those are future work.
 The previous hand-authored MoMa XML remains as an optional historical asset.
 
+Presentation scaling: the D435i mesh is displayed at 3× size for visibility.
+The theatre bed visual is scaled to 70% length/width and 65% height at load time;
+source assets and the synthetic camera coordinate frame retain their originals.
+The decorative bed mesh remains separate from the simplified collision geometry.
+
 The orthopaedic theatre overlays the
 [Tevy Operating Theatre v2](https://tevy.dev/models/operating-theatre) CC0 GLB
 when the prepared asset exists at:
