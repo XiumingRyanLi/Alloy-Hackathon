@@ -1,0 +1,22 @@
+{
+  "name": "polaris-style optical tracker (simulated)",
+  "sensor_units": "m",
+  "quaternion_order": "wxyz",
+  "frames": {
+    "sensor": "tracking_camera",
+    "robot_base": "robot_base_frame",
+    "tool": "gripperframe",
+    "reference": "base_reference_marker_cluster"
+  },
+  "rate_hz": 60,
+  "max_age_s": 0.1,
+  "min_visible_beads": 3,
+  "max_rms_m": 0.001,
+  "heldout_tol_m": 0.003,
+  "min_fit_points": 24,
+  "scale_tol": 0.01,
+  "reference_tol_m": 0.005,
+  "agreement_tol_m": 0.005,
+  "required_clusters": ["tool", "base_reference"],
+  "recovery_actions": ["revalidate", "pause"]
+}
