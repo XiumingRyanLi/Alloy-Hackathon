@@ -385,6 +385,7 @@ class CalibrationDemo:
         if self.recorder is not None:
             self.recorder.observe(tick.now_s, self.workflow.state, self.verdict,
                                   commanded=self.workflow.may_act)
+            self.recorder.sample(tick, self.workflow.state, self.verdict)
         if self.workflow.state is not before or self.workflow.state in (State.PAUSED, State.REVALIDATE):
             failed = ", ".join(self.verdict.failed)
             self.status = (f"{self.workflow.state.value} — gate: {self.verdict.diagnosis}"

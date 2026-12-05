@@ -62,3 +62,25 @@ class EvidenceTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TelemetryTests(unittest.TestCase):
+    def test_sample_records_tick_and_verdict(self):
+        from framesafe.gate import evaluate_tick
+        from tests.test_gate import tick
+        rec = RunRecorder(CONTRACT, "s")
+        t = tick()
+        verdict = evaluate_tick(CONTRACT, calibration(), t, None)
+        rec.sample(t, State.ACTIVE, verdict)
+        rec.sample(t, State.ACTIVE, verdict)
+        data = rec.finish()
+        self.assertEqual(len(data["telemetry"]), 2)
+        row = data["telemetry"][0]
+        self.assertEqual(row["state"], "ACTIVE")
+        self.assertEqual(row["diagnosis"], "ok")
+        self.assertEqual(row["clusters"]["tool"]["visible_count"], 4)
+        self.assertEqual(len(row["tool_fk_world"]), 3)
+        self.assertIn("tool_agreement_m", row["checks"])
+
+    def test_wall_start_recorded(self):
+        self.assertGreater(RunRecorder(CONTRACT, "s").finish()["wall_start_ns"], 0)

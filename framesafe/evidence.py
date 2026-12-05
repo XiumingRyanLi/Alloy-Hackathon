@@ -11,7 +11,7 @@ from pathlib import Path
 import time
 
 from .contract import DeviceContract
-from .gate import CalibrationResult, Verdict
+from .gate import CalibrationResult, ClusterReading, Tick, Verdict
 from .state import State
 
 SCHEMA = "framesafe.run/1"
@@ -24,6 +24,8 @@ class RunRecorder:
         self.calibration: dict | None = None
         self.timeline: list[dict] = []
         self.unsafe_commands = 0
+        self.telemetry: list[dict] = []
+        self.wall_start_ns = time.time_ns()
         self._last_key: tuple | None = None
 
     def mark_fault(self, now_s: float, label: str) -> None:
@@ -41,6 +43,18 @@ class RunRecorder:
             self.timeline.append({"time_s": float(now_s), "state": state.value,
                                   "action": verdict.action, "diagnosis": verdict.diagnosis,
                                   "failed_checks": verdict.failed})
+
+    def sample(self, tick: Tick, state: State, verdict: Verdict) -> None:
+        """Keep the full per-tick evidence: what the gate saw and what it decided."""
+        self.telemetry.append({
+            "time_s": float(tick.now_s), "state": state.value, "action": verdict.action,
+            "diagnosis": verdict.diagnosis,
+            "checks": {c.name: {"passed": c.passed, "value": _num(c.value), "limit": _num(c.limit)}
+                       for c in verdict.checks},
+            "clusters": {name: _cluster(r) for name, r in tick.clusters.items()},
+            "tool_sensor": None if tick.tool_sensor is None else [float(v) for v in tick.tool_sensor],
+            "tool_fk_world": [float(v) for v in tick.tool_fk_world],
+        })
 
     def _metrics(self) -> dict:
         to_diagnosis = to_resume = None
@@ -62,8 +76,9 @@ class RunRecorder:
     def finish(self) -> dict:
         return {"schema": SCHEMA, "contract": self.contract.to_dict(),
                 "contract_version": self.contract.version, "setup": self.setup,
+                "wall_start_ns": self.wall_start_ns,
                 "injected_fault": self.fault, "calibration": self.calibration,
-                "timeline": self.timeline, "metrics": self._metrics()}
+                "timeline": self.timeline, "metrics": self._metrics(), "telemetry": self.telemetry}
 
     def save(self, directory: Path = Path("recordings/runs")) -> Path:
         directory = Path(directory)
@@ -72,3 +87,14 @@ class RunRecorder:
         path = directory / f"run-{self.setup}-{label}-{time.time_ns()}.json"
         path.write_text(json.dumps(self.finish(), indent=2))
         return path
+
+
+def _num(value):
+    return None if value is None else float(value)
+
+
+def _cluster(reading: ClusterReading) -> dict:
+    return {"tracked": reading.tracked, "visible_count": reading.visible_count,
+            "rms_m": _num(reading.rms_m), "timestamp_s": float(reading.timestamp_s),
+            "translation": None if reading.translation is None else [float(v) for v in reading.translation],
+            "rotation": None if reading.rotation is None else [[float(v) for v in row] for row in reading.rotation]}
