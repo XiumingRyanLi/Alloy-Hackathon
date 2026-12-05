@@ -42,10 +42,12 @@
   },
   "openai_supervisor": {
     "model": "gpt-6-luna",
+    "pipeline_version": "legacy_direct_alloy_metrics",
     "structured_action": "run_fixed_fallback",
     "confidence": 0.88,
     "wall_seconds": 6.94,
-    "control_path": "paused_offline_only"
+    "control_path": "paused_offline_only",
+    "superseded_by": "experiments/alloy-prompt-supervisor-v1.json"
   },
   "result": {
     "gpu": "NVIDIA RTX PRO 6000 Blackwell Server Edition",

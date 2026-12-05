@@ -36,8 +36,12 @@ antioch scenario run gated_adaptation_learning --set steps=16384 \
 ```
 
 Unresolved failures produce an evidence bundle with an empty `mission_ids`
-field. Upload that evidence through Alloy, populate the actual returned mission
-IDs, then pass the retrieved context to the optional OpenAI supervisor:
+field. Upload that evidence through Alloy and populate the returned mission
+IDs. The supervisor then forces a read-only prompt through Alloy's Agent MCP
+`alloy_request`, captures that exact tool output, and injects it as untrusted
+evidence into a separate schema-constrained OpenAI decision. Set
+`ALLOY_MCP_ACCESS_TOKEN` to an OAuth access token for
+`https://aus.usealloy.ai/mcp`; this is distinct from the Alloy Storage SDK key.
 
 ```bash
 uv run --extra supervisor python -m framesafe_learning.supervisor \
@@ -46,9 +50,11 @@ uv run --extra supervisor python -m framesafe_learning.supervisor \
 ```
 
 The supervisor can return only `recalibrate`, `run_fixed_fallback`,
-`launch_warm_start_training`, `human_review`, or `remain_paused`. API errors,
-refusals, missing provenance and incomplete responses fail closed to
-`remain_paused`. It cannot return motion commands or approve calibration.
+`run_information_gain`, `launch_warm_start_training`, `human_review`, or
+`remain_paused`. Missing OAuth, a missing or failed Alloy tool call, absent
+provenance, OpenAI refusal/error, uncited active recovery, and incomplete
+responses all fail closed to `remain_paused`. It cannot return motion commands
+or approve calibration. Normal operation makes neither remote request.
 
 Actual GPU result on 5 December 2026: Antioch run
 [`c88d8f8278d146fca43d84e9ac143335`](https://console.antioch.com/scenarios/c88d8f8278d146fca43d84e9ac143335?org_id=org_HnzN6KJUhcYpReO2)
@@ -60,10 +66,11 @@ and adapted PPO recovered 10/20 camera events; fixed and information-gain
 controls recovered 13/20. The candidate was not promoted.
 The JSON, metadata and per-episode MCAP were uploaded to actual Alloy storage
 as `gated-adaptation-8fc0af1d82e9`; the result JSON was downloaded again and
-SHA-256 verified before being referenced as supervisor context. A live
-structured `gpt-6-luna` supervisor call took 6.94 seconds and selected the
-bounded fixed fallback with 0.88 confidence. This measured latency keeps the
-remote call in the paused/offline recovery path, never the normal control loop.
+SHA-256 verified before being referenced as supervisor context. The original
+direct-metrics `gpt-6-luna` call took 6.94 seconds and selected the bounded
+fixed fallback with 0.88 confidence. That is a legacy latency baseline, not a
+measurement of the new two-stage Alloy-prompt pipeline. Both remote stages stay
+in the paused/offline recovery path, never the normal control loop.
 
 ## Actual experiment, 5 December 2026
 

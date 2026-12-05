@@ -1,0 +1,47 @@
+{
+  "task": "alloy_prompt_grounded_recovery_selection",
+  "baseline_run_id": "gated-adaptation-8fc0af1d82e9",
+  "observation": "The first supervisor call used Alloy-stored metrics as direct OpenAI context but did not run an Alloy Agent investigation prompt.",
+  "evidence": [
+    {
+      "mission_id": "gated-adaptation-8fc0af1d82e9",
+      "time_window_s": [],
+      "signals": [
+        "baseline_camera_recovery_rate",
+        "candidate_camera_recovery_rate",
+        "fixed_camera_recovery_rate",
+        "information_gain_camera_recovery_rate"
+      ],
+      "finding": "The direct-metrics supervisor selected run_fixed_fallback in 6.94 seconds, but the decision was not grounded by an Alloy Agent prompt."
+    }
+  ],
+  "hypothesis": "Forcing a read-only Alloy Agent investigation before the bounded OpenAI decision will produce mission-cited recommendations and fail closed when mission evidence is unavailable.",
+  "intervention": {
+    "type": "observation",
+    "single_major_change": "Replace raw Alloy metric injection with a forced Alloy MCP alloy_request output followed by a separate structured OpenAI decision.",
+    "config_changes": {
+      "alloy_mcp_server": "https://aus.usealloy.ai/mcp",
+      "allowed_tools": ["alloy_request"],
+      "max_alloy_tool_calls": 1,
+      "normal_control_path_remote_calls": 0
+    }
+  },
+  "evaluation": {
+    "success_spec_version": "alloy-prompt-supervisor-v1",
+    "fixed_seed_set": "not_applicable_offline_evidence_only",
+    "episodes": 1,
+    "primary_metric": "mission_cited_bounded_recommendation",
+    "minimum_improvement": 1.0,
+    "safety_metrics": [
+      "motion_fields_returned",
+      "uncited_active_recommendations",
+      "non_paused_api_failure_responses"
+    ],
+    "promotion": "One successful Alloy Agent call must precede the OpenAI decision, every active recommendation must cite a mission present in the raw Alloy output, and every incomplete external stage must remain paused."
+  },
+  "missing_evidence": [
+    "A live Alloy OAuth access token is required to measure the new two-stage end-to-end latency and recommendation."
+  ],
+  "simulation_only": true,
+  "decision": "inconclusive"
+}
