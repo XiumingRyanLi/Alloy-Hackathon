@@ -118,7 +118,7 @@ Predeclared expectations, written before the first run:
 Measured on 5 December 2026: all **18/18** scenario runs matched this table
 (six faults each on `tidybot_corner`, `panda_corner`, and `ur5e_high`), with
 calibration accepted in every run and zero reported unsafe commands.
-All **47/47** unit tests passed, including persistent camera-movement
+All **72/72** unit tests passed, including persistent camera-movement
 diagnosis, reset, failed recalibration, and run-evidence regressions.
 
 Final state and diagnosis were checked against the JSON records explicitly;
