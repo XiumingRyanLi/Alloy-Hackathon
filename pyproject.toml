@@ -11,6 +11,9 @@ dependencies = [
     "pillow>=10",
 ]
 
+[project.optional-dependencies]
+alloy = ["alloy-sdk>=0.1.5"]
+
 [project.scripts]
 framesafe-room = "framesafe_sim.cli:main"
 

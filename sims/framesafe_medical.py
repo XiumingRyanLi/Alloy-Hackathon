@@ -1,4 +1,4 @@
-"""Medical theatre variant of framesafe_live2, sharing its renderer and gate.
+"""Medical theatre with the live2 renderer and geometric diagnosis/recovery.
 
 Run from repository root: python -m sims.framesafe_medical --port 8084
 """
@@ -29,6 +29,8 @@ def configure(description=None):
     live.VIEW = dict(lookat=(.55, .25, 1.10), distance=4.2, azimuth=115., elevation=-20.)
     live.REFS["base_ref"] = live.T(p=(.15, -.35, .88))
     root = ET.fromstring(live.XML)
+    ET.SubElement(root.find("asset"),"texture",name="theatre_sky",type="skybox",builtin="gradient",
+                  rgb1=".18 .25 .32",rgb2=".07 .12 .20",width="512",height="3072")
     world = root.find("worldbody")
     root.find("visual/global").set("offheight", "1080")
     # All furniture is actual MuJoCo geometry, so it participates in ray occlusion.
@@ -122,6 +124,9 @@ class MedicalWorld(live.World):
         self.measurements = {}
         self.raw_markers = {}
         self.animate = False
+        self.camera_axes = np.eye(3)
+        self.probe_axes = np.eye(3)
+        self.unit_multiplier = 1.
 
     def needle(self, t):
         return super().needle(t if self.animate else 0.)
@@ -152,6 +157,10 @@ class MedicalWorld(live.World):
                              for s, g in zip(sites, geoms)])
             points = (d.site_xpos[sites]-eye) @ self.cam_true[:3, :3]
             points += self.rng.normal(0, .0002, points.shape)
+            points = points@self.camera_axes.T
+            if name in ("needle", "end_effector"):
+                points = points@self.probe_axes.T
+            points *= self.unit_multiplier
             self.raw_markers[name] = (mask, points.copy(), d.site_xpos[sites].copy())
             pose, rms = None, None
             if mask.sum() >= 3:

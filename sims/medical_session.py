@@ -10,7 +10,9 @@ import mujoco
 import numpy as np
 
 from framesafe_sim.tracker import kabsch
+from framesafe_sim.tracker import MARKER_NAMES
 from sims import framesafe_live2 as live
+from sims.frame_diagnosis import fit_mapping, diagnose
 
 
 class MedicalSession:
@@ -26,9 +28,26 @@ class MedicalSession:
         a = self.app
         a.world.set_fault("none")
         a.world.animate = False
+        a.world.camera_axes = np.eye(3)
+        a.world.probe_axes = np.eye(3)
+        a.world.unit_multiplier = 1.
         a.gate.reset()
         self.original = live.T_ROBOT_CAMERA @ live.T(live.rot_z(8), (.05, -.025, .01))
         self.estimate = self.original.copy()
+        self.camera_estimate = self.original.copy()
+        self.camera_rotation = self.original[:3,:3].copy()
+        self.camera_position = self.original[:3,3].copy()
+        self.camera_axes = np.eye(3)
+        self.probe_axes = np.eye(3)
+        self.coordinate_scale = 1.
+        self.roll = 0.
+        self.failed_ticks = 0
+        self.fault_pending = False
+        self.events = []
+        self.diagnosis = dict(title="Frame not yet verified", confirmed=False,
+                              summary="Run the probe to identify the camera transform and axis conventions.",
+                              corrections=[], ambiguities=[])
+        self.monitor_error_mm = None
         self.phase = "WRONG FRAME"
         self.message = "The red tool frame uses an incorrect transform. Run the probe to measure and correct it."
         self.approved = False
@@ -48,7 +67,8 @@ class MedicalSession:
         self.motion_target = self.home.copy()
         self.motion_elapsed = 0.
         self.motion_duration = 0.
-        a.world.frame(self.sim_time)
+        self.frame = a.world.frame(self.sim_time)
+        self.sample_valid = False
         self.update_status()
 
     def begin_probe(self):
@@ -56,8 +76,8 @@ class MedicalSession:
         if abs(self.shift-self.shift_goal) > 1e-5:
             self.message = "Wait for the tracker tripod to finish moving, then start the probe."
             return
-        if a.world.fault != "none":
-            self.message = "Clear the injected fault before probing."
+        if not self.observable():
+            self.message = "Restore fresh tracking of the probe and both references before probing."
             return
         self.approved = False
         self.probing = True
@@ -67,6 +87,7 @@ class MedicalSession:
         self.samples = []
         self.before_mm = self.after_mm = self.fit_rms_mm = None
         self.original = self.estimate.copy()
+        self.events.append(dict(time_s=self.sim_time, event="Probe started", detail="10 fit poses + 4 held-out poses"))
         self.probes = []
         offsets = [(0,.08,0), (.10,.08,0), (-.10,.08,0), (0,-.08,0),
                    (.06,0,.10), (-.06,0,-.10), (.08,-.06,.06), (-.08,.06,-.06),
@@ -89,12 +110,14 @@ class MedicalSession:
 
     def sample_probe(self):
         mask, camera, world = self.app.world.raw_markers["end_effector"]
-        if mask.sum() < 3:
+        if not self.observable():
             self.probing = False
             self.phase = "PAUSED"
-            self.message = "Probe stopped: fewer than three end-effector beads are visible. Reposition the tracker and retry."
+            self.message = "Probe stopped: fresh observations of the probe and both references are required."
             return
+        reference_camera, reference_known = self.reference_pairs()
         self.samples.append(dict(camera=camera[mask].copy(), world=world[mask].copy(),
+                                 reference_camera=reference_camera, reference_known=reference_known,
                                  time_s=self.sim_time, visible=mask.tolist(),
                                  joints=self.app.d.qpos.tolist()))
         self.probe_index += 1
@@ -112,73 +135,161 @@ class MedicalSession:
             self.phase = "FAILED"
             self.message = "Probe motion was insufficient to validate the transform."
             return
-        rotation, translation, rms = kabsch(sensor, world)
+        try:
+            solution = fit_mapping(sensor, world)
+            reference_solution = fit_mapping(
+                np.concatenate([s["reference_camera"] for s in self.samples[:10]]),
+                np.concatenate([s["reference_known"] for s in self.samples[:10]]))
+        except ValueError as exc:
+            self.phase = "FAILED"
+            self.message = str(exc)
+            return
         test_camera = np.concatenate([s["camera"] for s in self.samples[10:]])
         test_world = np.concatenate([s["world"] for s in self.samples[10:]])
         before = test_camera @ self.original[:3, :3].T+self.original[:3, 3]
-        after = test_camera @ rotation.T+translation
+        after = solution.apply(test_camera)
         self.before_mm = float(np.max(np.linalg.norm(before-test_world, axis=1))*1000)
         self.after_mm = float(np.max(np.linalg.norm(after-test_world, axis=1))*1000)
-        self.fit_rms_mm = float(rms*1000)
+        self.fit_rms_mm = solution.rms_m*1000
+        ref_camera = np.concatenate([s["reference_camera"] for s in self.samples[10:]])
+        ref_known = np.concatenate([s["reference_known"] for s in self.samples[10:]])
+        ref_error_mm = float(np.max(np.linalg.norm(reference_solution.apply(ref_camera)-ref_known,axis=1))*1000)
+        finding = diagnose(solution, reference_solution, self.camera_rotation,
+                           self.camera_position, self.camera_axes, self.probe_axes, self.coordinate_scale)
+        finding["evidence"] = [f"End-effector fit RMS: {self.fit_rms_mm:.2f} mm",
+                               f"Held-out end-effector max: {self.after_mm:.2f} mm (limit 3 mm)",
+                               f"Held-out reference max: {ref_error_mm:.2f} mm (limit 3 mm)",
+                               f"Camera correction: {finding['camera_shift_mm']:.1f} mm / {finding['camera_rotation_deg']:.1f}°",
+                               f"Sensor-to-world handedness: {finding['handedness']}"]
         self.evidence = dict(fit_pose_count=10, held_out_pose_count=4,
                             before_max_mm=self.before_mm, after_max_mm=self.after_mm,
-                            fit_rms_mm=self.fit_rms_mm, rotation=rotation.tolist(),
-                            translation_m=translation.tolist(),
+                            fit_rms_mm=self.fit_rms_mm, orthogonal=solution.orthogonal.tolist(),
+                            scale=solution.scale, translation_m=solution.translation.tolist(),
+                            reference_max_mm=ref_error_mm, diagnosis=finding,
                             samples=[dict(camera_m=s["camera"].tolist(), world_m=s["world"].tolist(),
+                                          reference_camera=s["reference_camera"].tolist(),
+                                          reference_known=s["reference_known"].tolist(),
                                           time_s=s["time_s"], visible=s["visible"], joints=s["joints"])
                                      for s in self.samples])
-        if self.after_mm >= 3.:
+        if self.after_mm >= 3. or ref_error_mm >= 3.:
             self.phase = "FAILED"
-            self.message = "Held-out error exceeds 3 mm. The candidate transform was rejected."
+            self.message = "Held-out error exceeds 3 mm. Reference geometry may have moved; correction rejected."
+            self.diagnosis = dict(title="Reference / geometry inconsistent", confirmed=True,
+                                  summary=self.message, evidence=finding["evidence"], corrections=[],ambiguities=[])
             return
-        self.estimate = live.T(rotation, translation)
-        self.app.gate.reset()
-        self.app.gate.cal = self.estimate.copy()
-        self.app.gate.cal_ver = "probe-validated"
+        self.estimate = solution.matrix()
+        self.camera_estimate = reference_solution.matrix()
+        self.camera_rotation = np.array(finding["camera_rotation"])
+        self.camera_position = np.array(finding["camera_position"])
+        self.camera_axes = np.array(finding["camera_axes"])
+        self.probe_axes = np.array(finding["probe_axes"])
+        self.coordinate_scale = solution.scale
+        self.diagnosis = finding
         self.approved = True
+        self.fault_pending = False
+        self.failed_ticks = 0
         self.phase = "CORRECTED"
-        self.message = "Probe complete. The fitted frame passed four held-out poses. Compare the red and blue frames."
+        self.message = finding["title"]+". Correction passed all four held-out poses."
+        self.events.append(dict(time_s=self.sim_time, event="Recovered", detail=self.message))
+
+    def observable(self):
+        return (self.sim_time-self.frame["t_capture"] <= .1 if hasattr(self,"frame") else True) and all(
+            self.app.world.raw_markers[n][0].sum() >= 3 for n in ("needle","end_effector","base_ref","table_ref"))
+
+    def reference_pairs(self):
+        camera, known = [], []
+        for name in ("base_ref","table_ref"):
+            mask, points, _ = self.app.world.raw_markers[name]
+            sites = [self.app.m.site(f"{name}_{c}").id for c in MARKER_NAMES]
+            expected = live.REFS[name]
+            camera.extend(points[mask])
+            known.extend(self.app.m.site_pos[sites][mask]@expected[:3,:3].T+expected[:3,3])
+        return np.array(camera), np.array(known)
+
+    def detect(self, reason, detail):
+        if self.phase=="FAILED":
+            self.approved = False
+            self.app.velocity[:] = 0
+            return
+        if not self.fault_pending:
+            self.original = self.estimate.copy()
+            self.before_mm = self.after_mm = self.fit_rms_mm = None
+            self.probe_index = 0
+            self.samples = []
+            self.events.append(dict(time_s=self.sim_time,event="Failure detected",detail=detail))
+            self.diagnosis = dict(title=reason, confirmed=False, summary=detail,
+                                  evidence=[f"Measured frame disagreement: {self.monitor_error_mm:.1f} mm"]
+                                  if self.monitor_error_mm is not None else [],corrections=[],ambiguities=[])
+        self.fault_pending = True
+        self.approved = False
+        self.phase = "FAILURE DETECTED"
+        self.message = detail+" Run the probe to identify and correct the frame."
+        self.app.velocity[:] = 0
+
+    def monitor(self):
+        a = self.app
+        self.sample_valid = False
+        if not self.observable():
+            self.detect("Tracking unavailable or stale", "Fresh probe and reference observations are missing.")
+            return
+        mask, points, known = a.world.raw_markers["end_effector"]
+        residual = np.linalg.norm(points[mask]@self.estimate[:3,:3].T+self.estimate[:3,3]-known[mask],axis=1)
+        ref, nominal = self.reference_pairs()
+        ref_residual = np.linalg.norm(ref@self.camera_estimate[:3,:3].T+self.camera_estimate[:3,3]-nominal,axis=1)
+        self.monitor_error_mm = float(max(np.max(residual),np.max(ref_residual))*1000)
+        self.sample_valid = self.monitor_error_mm <= 3
+        self.failed_ticks = self.failed_ticks+1 if self.monitor_error_mm>3 else 0
+        if self.failed_ticks >= 3:
+            self.detect("Coordinate-frame mismatch", "Observed probe/reference positions disagree with robot kinematics or the approved setup.")
 
     def action(self, name):
         a = self.app
+        configuration_change = (name in ("tracker_left","tracker_right","camera_roll","clear",
+                                          "occlusion","stale","ref_displaced","unit_mismatch")
+                                or name.startswith(("camera_flip_","probe_flip_","camera_swap_","probe_swap_")))
+        if configuration_change and self.probing:
+            self.probing = self.approved = False
+            self.phase = "PROBE INTERRUPTED"
+            self.message = "Configuration changed during probing. Start a fresh probe."
         if name == "reset":
             self.reset()
         elif name == "probe":
             if not self.probing:
                 self.begin_probe()
         elif name in ("tracker_left", "tracker_right"):
-            self.original = self.estimate.copy()
             self.shift_goal = float(np.clip(self.shift_goal+(-.05 if name.endswith("left") else .05), -.20, .20))
-            self.probing = self.approved = False
-            self.phase = "REVALIDATE"
-            self.message = "Tracker tripod translated. The old transform is stale; run the probe to correct it."
-            self.before_mm = self.after_mm = self.fit_rms_mm = None
-            self.samples = []
-            self.probe_index = 0
-            a.velocity[:] = 0
+        elif name == "camera_roll":
+            self.roll += 15.
+        elif name.startswith(("camera_flip_","probe_flip_","camera_swap_","probe_swap_")):
+            channel, operation, axes = name.split("_")
+            matrix = np.eye(3)
+            if operation == "flip" and axes in "xyz" and len(axes)==1:
+                index = "xyz".index(axes)
+                matrix[index,index] = -1
+            elif operation == "swap" and axes in ("xy","xz","yz"):
+                i,j = ("xyz".index(c) for c in axes)
+                matrix[[i,j]] = matrix[[j,i]]
+            else:
+                raise ValueError("Unknown axis operation")
+            attribute = channel+"_axes"
+            setattr(a.world,attribute,matrix@getattr(a.world,attribute))
         elif name in ("before", "after", "both"):
             self.view_mode = name
         elif name == "animate":
-            a.world.animate = not a.world.animate
+            if self.approved:
+                a.world.animate = not a.world.animate
         elif name == "cutaway":
             a.render_option.geomgroup[1] = not a.render_option.geomgroup[1]
         elif name == "clear":
             # Clear transient faults without teleporting the physical tracker.
             a.world.set_fault("none")
-            a.gate.reset()
-            a.gate.cal = self.estimate.copy()
-            self.approved = False
-            self.phase = "REVALIDATE"
-            self.message = "Fault cleared. Run a new probe to validate this setup."
+            a.world.camera_axes = np.eye(3)
+            a.world.probe_axes = np.eye(3)
+            a.world.unit_multiplier = 1.
+        elif name == "unit_mismatch":
+            a.world.unit_multiplier = 1000. if a.world.unit_multiplier==1 else 1.
         elif name in ("occlusion", "stale", "ref_displaced", "unit_mismatch"):
             a.world.set_fault(name)
-            a.gate.units = 1. if name == "unit_mismatch" else .001
-            self.approved = self.probing = False
-            self.phase = "PAUSED"
-            self.message = {"occlusion":"Instrument blocked; no valid pose.",
-                            "stale":"Tracking samples are 250 ms old.",
-                            "ref_displaced":"Table reference moved; setup requires revalidation.",
-                            "unit_mismatch":"Millimetres were interpreted as metres."}[name]
 
     def view(self, command):
         cam = self.app.cam
@@ -206,6 +317,7 @@ class MedicalSession:
         self.sim_time += dt
         self.shift += float(np.clip(self.shift_goal-self.shift, -.04*dt, .04*dt))
         a.world.cam_true = live.T_ROBOT_CAMERA.copy()
+        a.world.cam_true[:3,:3] = a.world.cam_true[:3,:3]@live.rot_z(self.roll)
         a.world.cam_true[0, 3] += self.shift
         a.m.geom_pos[self.stand_ids] = self.stand_home+np.array((self.shift,0,0))
         if self.probing:
@@ -216,43 +328,55 @@ class MedicalSession:
         self.frame = a.world.frame(self.sim_time)
         if self.probing and self.motion_elapsed >= self.motion_duration+.20:
             self.sample_probe()
-        self.gate_result = None
-        if self.approved:
-            result = a.gate.step(self.frame)
-            self.gate_result = result
-            if result["state"] in ("PAUSED", "BLOCKED", "REVALIDATING"):
-                self.approved = False
-                self.phase = "REVALIDATE"
-                self.message = result["detail"]
-            elif result["cmd"] is not None and a.world.animate:
-                a.ik(result["cmd"]+live.HOVER, dt=dt)
+        if not self.probing:
+            self.monitor()
+            if self.approved and self.sample_valid and a.world.animate:
+                target, _ = self.pose("needle",self.estimate)
+                a.ik(target[:3,3]+live.HOVER, dt=dt)
                 mujoco.mj_forward(a.m, a.d)
         self.update_status()
 
+    def pose(self, name, mapping):
+        mask, points, _ = self.app.world.raw_markers[name]
+        if mask.sum()<3:
+            return None, None
+        sites = [self.app.m.site(f"{name}_{c}").id for c in MARKER_NAMES]
+        pattern = self.app.m.site_pos[sites].copy()
+        if name=="end_effector":
+            pattern -= self.app.m.site("tcp").pos
+        corrected = points[mask]@mapping[:3,:3].T+mapping[:3,3]
+        rotation, translation, rms = kabsch(pattern[mask],corrected)
+        return live.T(rotation,translation), rms*1000
+
     def update_status(self):
         a = self.app
-        reading = a.world.measurements.get("needle", {})
         self.before_pose = self.after_pose = self.truth_pose = None
         old_error = new_error = None
-        if reading.get("tracked"):
-            pose = live.T(p=np.array(reading["position_camera_mm"])*.001)
-            rotation = np.empty(9)
-            mujoco.mju_quat2Mat(rotation, np.array(reading["quaternion_wxyz"]))
-            pose[:3, :3] = rotation.reshape(3,3)
-            self.before_pose = self.original @ pose
+        self.before_pose, _ = self.pose("needle",self.original)
+        if self.before_pose is not None:
             self.truth_pose = a.world.needle(self.sim_time)
             old_error = float(np.linalg.norm(self.before_pose[:3,3]-self.truth_pose[:3,3])*1000)
             if self.approved:
-                self.after_pose = self.estimate @ pose
+                self.after_pose, _ = self.pose("needle",self.estimate)
                 new_error = float(np.linalg.norm(self.after_pose[:3,3]-self.truth_pose[:3,3])*1000)
                 self.last_good = self.after_pose.copy()
+        tracking = {}
+        for name in a.world.raw_markers:
+            matrix = self.estimate if name in ("needle","end_effector") else self.camera_estimate
+            pose, rms = self.pose(name,matrix)
+            tracking[name] = dict(visible=int(a.world.raw_markers[name][0].sum()),tracked=pose is not None,rms_mm=rms)
         a.status = dict(phase=self.phase, message=self.message, approved=self.approved,
                         probing=self.probing, probe_index=self.probe_index, probe_total=14,
                         tracker_shift_cm=round(self.shift*100,1), tracker_goal_cm=round(self.shift_goal*100,1),
                         tracker_moving=abs(self.shift-self.shift_goal)>1e-5,
                         before_mm=self.before_mm, after_mm=self.after_mm, fit_rms_mm=self.fit_rms_mm,
                         live_before_mm=old_error, live_after_mm=new_error,
-                        tracking=a.world.measurements, view_mode=self.view_mode,
+                        tracking=tracking, view_mode=self.view_mode,
+                        diagnosis=self.diagnosis, events=self.events[-8:], monitor_error_mm=self.monitor_error_mm,
+                        can_probe=self.observable() and not self.probing and abs(self.shift-self.shift_goal)<1e-5,
+                        sample_valid=self.sample_valid,
+                        injected_controls=dict(camera_axes=a.world.camera_axes.tolist(),probe_axes=a.world.probe_axes.tolist(),
+                                               unit_multiplier=a.world.unit_multiplier,camera_roll_deg=self.roll),
                         animate=a.world.animate, fault=a.world.fault, time_s=round(self.sim_time,2),
                         cutaway=not bool(a.render_option.geomgroup[1]),
                         viewpoint=dict(azimuth=float(a.cam.azimuth), elevation=float(a.cam.elevation),

@@ -54,20 +54,72 @@ transform. The initial error is an explicit seeded demonstration fault.
 - **Left / right 5 cm** translates the entire tracker and tripod on world X
   with unchanged orientation, bounded to +/-20 cm. It invalidates approval
   and requires another explicit probe. Viewing controls do not move devices.
+- The judge view shows **Observe → Detect failure → Probe & diagnose → Validate
+  repair**, a prominent diagnosis, correction mapping and an evidence trail.
+  Runtime monitoring compares observed end-effector points against robot FK,
+  and reference points against their known mounting geometry. Injected fault
+  labels are not detector/solver inputs. Three consecutive out-of-tolerance
+  frames confirm a frame mismatch; commands are withheld on the first invalid
+  observation. Diagnosis before probing is provisional.
+- Camera and probe output channels independently support **Flip X/Y/Z** and
+  **Swap XY/XZ/YZ**. These change the published coordinate convention, not
+  physical joint motion. **Roll +15°** physically rotates the camera housing.
+  The probe fits an orthogonal similarity for each channel (including
+  reflections and unit scale), rather than forcing a reflection into a proper
+  rotation. Two reference arrays distinguish global camera-channel changes
+  from changes confined to the probe channel.
+- Signed-axis names are selected using the declared small-motion mounting
+  prior. A 180° camera rotation and some proper axis flips can produce identical
+  coordinates: recovery is observable, but the physical cause may be ambiguous.
+  The dashboard explicitly reports that limitation; it does not claim a unique
+  diagnosis from indistinguishable measurements.
 - Red is the old frame, blue the validated frame and green the known tool
   frame. Before/After/Overlay toggles make the comparison visible. Numerical
   before/after scores use the same four held-out poses; live tip error is
   reported separately using simulator truth as the evaluation oracle.
 - **Run instrument demo** enables following after approval. Fault injection
-  and tracker movement stop the approved flow. **Clear fault** requires a new
-  probe; **Reset wrong-frame challenge** restarts the seeded demonstration.
+  and tracker movement are detected from changed measurements and stop the
+  approved flow. **Restore stream defaults** restores axes/units and transient
+  faults, and a changed integration still needs probing. **Reset wrong-frame
+  challenge** restarts the seeded demonstration.
+- Missing/stale observations block probing. An inconsistent moved reference
+  fails held-out validation and is not silently repaired. The error cards use
+  held-out marker measurements; live tip error uses simulator truth only for
+  evaluation, never as a calibration input.
+
+Validation: 96 synthetic axis-convention cases (all 48 conventions on each
+channel), composed reflections/swaps with units on unseen points, and live
+kinematic probe/recovery regressions. Manufacturer TM5-900 checks recovered
+all six single-axis flips, camera/probe swaps and a camera roll; an independently
+moved reference was rejected. These are geometric adaptation tests, not RL
+training results.
 
 Viewpoint and session state are shared by clients connected to this process.
 Joint animation is kinematic IK capped at 8 degrees/second
 and 15 degrees/second², not contact-dynamics control. Optical geometry models
 line of sight only (no image processing/FOV model). Furniture is procedural;
-the patient is a synthetic phantom. No AI diagnosis or trained policy is
+the patient is a synthetic phantom. The diagnosis is deterministic geometry;
+no OpenAI report or trained fault classifier is
 connected. Render speed can slow simulated time on CPU machines.
+
+### Alloy connection (optional, read-only check)
+
+```bash
+uv run --extra alloy python scripts/alloy_connect.py
+```
+
+The Mac setup stores the supplied credential in macOS Keychain under service
+`framesafe.alloy.data.usealloy.ai`, account `framesafe`. The checker retrieves
+it without printing it. On another machine provide `ALLOY_API_KEY` through your
+secret manager/environment and optionally `ALLOY_DATA_URL` (default
+`https://data.usealloy.ai`). Never put a credential in a command committed to Git.
+
+This uses the real Alloy SDK to request a scoped read session and list at most
+one entry under `framesafe/runs`. A successful empty listing is still an
+authenticated connection, not proof of an upload. The live dashboard does not
+automatically send data to Alloy. The `workflow` branch contains the separate
+MCAP/run-evidence exporter and explicit `framesafe.alloy_upload.upload_run`
+uploader; connection alone does not export a calibration session.
 
 Run `MUJOCO_GL=osmesa uv run python -m unittest discover -s tests -v` on
 headless Linux, or omit `MUJOCO_GL=osmesa` on macOS.
