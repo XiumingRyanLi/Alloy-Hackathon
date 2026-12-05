@@ -1,0 +1,8 @@
+# Python dependencies for the project venv.
+# Add one package per line; pin versions (pkg==x.y.z) when you need reproducibility.
+
+# Physics simulation
+mujoco
+
+# Build tooling (colcon + common extensions for ROS-style workspaces)
+colcon-common-extensions
