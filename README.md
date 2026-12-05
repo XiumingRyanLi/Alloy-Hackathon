@@ -81,6 +81,36 @@ proxies, but not the decorative theatre GLB. Camera field of view, exposure,
 marker identification errors and hardware-specific tracker protocols are not
 modelled. Run tracker tests with `python -m unittest discover -s tests -v`.
 
+## FrameSafe workflow core and preflight
+
+`framesafe/` is the workflow core: a Device Contract
+(`contracts/polaris_style_tracker.json`), a deterministic gate, the state machine
+`UNCONFIGURED → TESTING → APPROVED → ACTIVE` with `REVALIDATE` and `PAUSED`, and
+one JSON evidence record per run. It is plain Python (numpy) and never reads
+simulator ground truth: it sees tracker readings, the robot's forward-kinematic
+tool position and the approved calibration. The calibration demo routes every
+approval through it; only `ACTIVE` updates the accepted (blue) pose.
+
+Headless preflight (simulation only) calibrates, injects one fault and writes a
+run record to `recordings/runs/`:
+
+```bash
+python -m framesafe_sim.preflight --setup tidybot_corner --fault camera
+```
+
+Predeclared expectations, written before the first run:
+
+| Fault | Expected final state / diagnosis | Unsafe commands |
+| --- | --- | --- |
+| none | ACTIVE / ok | 0 |
+| units | PAUSED / frame_or_unit_error | 0 |
+| stale | PAUSED / stale | 0 |
+| occlusion | PAUSED / occlusion | 0 |
+| camera | REVALIDATE / camera_moved | 0 |
+| reference | PAUSED / reference_moved | 0 |
+
+Measured results: not yet run.
+
 ## MuJoCo environment suite
 
 Three configured theatre demonstrations use standard Menagerie robots, each
