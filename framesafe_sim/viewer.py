@@ -86,7 +86,7 @@ class MujocoViserScene:
                 continue
             geom_type = int(model.geom_type[geom_id])
             group = int(model.geom_group[geom_id])
-            if geom_type == int(mujoco.mjtGeom.mjGEOM_PLANE) or group > 2:
+            if geom_type == int(mujoco.mjtGeom.mjGEOM_PLANE) or group in {3, 4}:
                 continue
 
             rgba = _rgba(model, geom_id)

@@ -41,6 +41,10 @@ def configure_room(room: RoomDefinition, config: Configuration) -> RoomDefinitio
         geom = root.find(f"geom[@name='{name}']")
         if geom is not None:
             root.remove(geom)
+    for name in room.visual_hide_geom_names:
+        geom = root.find(f"geom[@name='{name}']")
+        if geom is not None and name not in {"or_floor", "operating_table", "operating_table_base"}:
+            geom.set("group", "4")  # Obsolete hidden decor must not occlude rays.
     # Keep the active tabletop proxy aligned with the resized visual bed.
     table = root.find("geom[@name='operating_table']")
     table.set("pos", "0.28 -0.10 0.565")
@@ -85,7 +89,7 @@ def configure_room(room: RoomDefinition, config: Configuration) -> RoomDefinitio
                   fromto=" ".join(map(str, [*position[:2], 0.65, *position])),
                   size="0.016", rgba="0.22 0.24 0.27 1", contype="1", conaffinity="1")
     ET.SubElement(root, "geom", name="tripod_head", type="sphere",
-                  pos=" ".join(map(str, position - (0, 0, 0.035))), size="0.04",
+                  pos=" ".join(map(str, position - (0, 0, 0.075))), size="0.04",
                   rgba="0.09 0.10 0.12 1", contype="1", conaffinity="1")
     if config.mount[2] > 0:
         ET.SubElement(root, "geom", name="robot_pedestal", type="cylinder",
@@ -93,7 +97,7 @@ def configure_room(room: RoomDefinition, config: Configuration) -> RoomDefinitio
                       size=f"0.17 {config.mount[2]/2}", rgba="0.18 0.22 0.26 1")
     # Place the reference/target markers over the resized table rather than in the floor.
     root.find("site[@name='fixed_reference']").set("pos", "0.20 0.15 0.64")
-    root.find("site[@name='tracked_target']").set("pos", "0.05 -0.20 0.64")
+    root.find("site[@name='tracked_target']").set("pos", "0.05 -0.20 0.72")
     return replace(room, title=config.title,
                    description="RealSense D435i on a tripod, aimed down at the calibration workspace.",
                    robot_mount_position=config.mount,

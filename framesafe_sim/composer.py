@@ -7,8 +7,11 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 
 import mujoco
+import numpy as np
+from scipy.spatial.transform import Rotation
 
 from .rooms import RoomDefinition
+from .tracker import MARKER_NAMES, PATTERN, COLOURS
 
 
 _MESHDIR_RE = re.compile(r'meshdir="([^"]+)"')
@@ -82,29 +85,47 @@ def compose_xml(robot_xml: Path, room: RoomDefinition, camera_xml: Path | None =
                       name="gripperframe", pos=attachment.get("pos"), size="0.01")
         ET.SubElement(root.find(".//body[@name='base']"), "site",
                       name="robot_base_frame", size="0.01")
-    # A colour-coded, non-collinear rigid marker cluster centred on the tool frame.
-    # The asymmetric triangle identifies correspondences and its centroid is the TCP.
-    for parent in root.iter("body"):
-        tool_site = parent.find("site[@name='gripperframe']")
-        if tool_site is None:
-            continue
-        cluster = ET.SubElement(parent, "body", name="optical_marker_cluster",
-                                pos=tool_site.get("pos", "0 0 0"),
-                                quat=tool_site.get("quat", "1 0 0 0"))
-        for colour, position, rgba in (
-            ("red", "-0.045 -0.025 0.025", "1 0.04 0.04 1"),
-            ("green", "0.040 -0.015 0.025", "0.04 1 0.08 1"),
-            ("blue", "0.005 0.040 -0.050", "0.04 0.20 1 1"),
-        ):
-            ET.SubElement(cluster, "geom", name=f"optical_bead_{colour}",
-                          type="sphere", pos=position, size="0.009", rgba=rgba,
-                          mass="0", contype="0", conaffinity="0")
-            ET.SubElement(cluster, "geom", name=f"marker_stalk_{colour}",
-                          type="cylinder", fromto="0 0 0 " + position, size="0.002",
-                          rgba="0.15 0.18 0.20 1", mass="0", contype="0", conaffinity="0")
-            ET.SubElement(cluster, "site", name=f"optical_marker_{colour}",
-                          pos=position, size="0.001", rgba=rgba)
-        break
+    for parent in [root.find("worldbody"), *list(root.iter("body"))]:
+        for site_name, prefix in (("gripperframe", "optical"),
+                                  ("tracked_target", "target"),
+                                  ("robot_base_frame", "base_reference")):
+            site = parent.find(f"site[@name='{site_name}']")
+            if site is None:
+                continue
+            position = [float(v) for v in site.get("pos", "0 0 0").split()]
+            if prefix == "base_reference":
+                camera_position = np.array([float(v) for v in tracker.get("pos").split()])
+                towards_camera = camera_position-np.array(room.robot_mount_position)
+                towards_camera[2] = 0
+                towards_camera *= .32/np.linalg.norm(towards_camera)
+                quaternion = np.array([float(v) for v in parent.get("quat", "1 0 0 0").split()])
+                local_offset = Rotation.from_quat(quaternion[[1, 2, 3, 0]]).inv().apply(towards_camera)
+                local_offset[2] = .20
+                origin = position.copy()
+                position = (np.array(position)+local_offset).tolist()
+                ET.SubElement(parent, "geom", name="base_reference_bracket", type="cylinder",
+                              fromto=" ".join(map(str, [*origin, *position])), size="0.005",
+                              rgba="0.20 0.22 0.25 1", mass="0", contype="0", conaffinity="0")
+            cluster = ET.SubElement(parent, "body", name=f"{prefix}_marker_cluster",
+                                    pos=" ".join(map(str, position)),
+                                    quat=site.get("quat", "1 0 0 0"))
+            if prefix == "optical":
+                ET.SubElement(cluster, "geom", name="optical_cluster_mount", type="cylinder",
+                              pos="0 0 -0.07", size="0.003 0.07", mass="0",
+                              rgba="0.2 0.22 0.25 1", contype="0", conaffinity="0", group="5")
+            for colour, offset, rgba in zip(MARKER_NAMES, PATTERN, COLOURS):
+                point = " ".join(map(str, offset))
+                ET.SubElement(cluster, "geom", name=f"{prefix}_bead_{colour}",
+                              type="sphere", pos=point, size="0.009", group="5",
+                              rgba=" ".join(map(str, rgba)), mass="0", contype="0", conaffinity="0")
+                ET.SubElement(cluster, "geom", name=f"{prefix}_stalk_{colour}",
+                              type="cylinder", fromto="0 0 0 " + point, size="0.002", group="5",
+                              rgba="0.15 0.18 0.20 1", mass="0", contype="0", conaffinity="0")
+                ET.SubElement(cluster, "site", name=f"{prefix}_marker_{colour}",
+                              pos=point, size="0.001", rgba=" ".join(map(str, rgba)))
+    ET.SubElement(root.find("worldbody"), "geom", name="tracker_occluder", type="box",
+                  pos="0 0 -5", size="0.55 0.55 0.015", rgba="0.25 0.35 0.45 0.8",
+                  contype="0", conaffinity="0")
     return ET.tostring(root, encoding="unicode")
 
 
@@ -123,4 +144,22 @@ def load_model(
     if body_id < 0:
         raise ValueError(f"Robot root body {robot_root_body!r} was not found")
     model.body_pos[body_id] = robot_mount_position or room.robot_mount_position
+    cluster = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_BODY, "optical_marker_cluster")
+    camera = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_BODY, "tracking_camera")
+    if cluster >= 0 and camera >= 0:
+        # Design a fixed standoff facing the tracker at the home pose, then freeze it.
+        data = mujoco.MjData(model)
+        if model.nkey:
+            mujoco.mj_resetDataKeyframe(model, data, 0)
+        mujoco.mj_forward(model, data)
+        direction = data.xpos[camera]-data.xpos[cluster]
+        direction *= .14/np.linalg.norm(direction)
+        parent = model.body_parentid[cluster]
+        model.body_pos[cluster] += data.xmat[parent].reshape(3, 3).T @ direction
+        local_offset = data.xmat[cluster].reshape(3, 3).T @ direction
+        mount = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_GEOM, "optical_cluster_mount")
+        model.geom_pos[mount] = -local_offset/2
+        model.geom_quat[mount] = Rotation.align_vectors(
+            [-local_offset/np.linalg.norm(local_offset)], [[0, 0, 1]]
+        )[0].as_quat()[[3, 0, 1, 2]]
     return model

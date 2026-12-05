@@ -29,8 +29,9 @@ Launch `./scripts/start-room orthopaedic_theatre` and open the browser viewer.
 The **Break My Calibration** panel offers a complete deterministic demo:
 
 1. Click **Run calibration / recover**. TidyBot's Kinova arm performs 14 probe poses.
-   Three identified beads (red, green, blue) provide 30 point correspondences
-   across ten fitting poses; 12 points from four held-out poses must have less
+   Four identified beads (red, green, blue, white), with at least three visible,
+   provide up to 40 point correspondences across ten fitting poses; up to 16
+   points from four held-out poses must have less
    than 3 mm maximum error.
 2. Click **Bump RealSense camera** and watch the red reconstructed tool position
    diverge. Run calibration again to recover the relationship.
@@ -48,23 +49,37 @@ pose markers, not two independent robot controllers.
 Evidence is saved under `recordings/calibration/` as JSON with
 raw observation pairs, transform, fit/validation counts, and held-out error.
 
-This slice uses a synthetic camera-frame position stream with 0.15 mm Gaussian
-noise and a fixed seeded probe sequence. Fault notifications are provided by
+This slice uses a synthetic optical tracker at 60 Hz with 0.2 mm Gaussian
+noise per coordinate and a fixed seeded probe sequence. Fault notifications are provided by
 the fault injector. Automatic fault diagnosis, full orientation/hand-eye
 calibration, learned probe selection, Alloy uploads, Antioch evaluation and
 OpenAI commentary are not connected to this demo yet. The fitted transform
 uses measured probe pairs; simulator camera truth only generates observations.
 
-Each end effector carries a rigid asymmetric RGB bead triangle with 9 mm bead
-radii. Named sites `optical_marker_red`, `optical_marker_green` and
-`optical_marker_blue` supply synthetic camera-frame observations with shape
-`(3, 3)` per pose (colour order R/G/B, XYZ columns). A calibration record has
-shape `(14, 3, 3)` for observations and world marker positions. The bead centroid
-coincides with `gripperframe`; known non-collinear offsets also recover the
-tool's orientation by rigid point registration, displayed as an optical pose
-frame after approval. The beads are visual targets and do not add collision
-shapes or inertia. This is still synthetic 3D marker tracking, not RGB image
-segmentation or RealSense depth processing.
+The end effector, target and base reference each carry four 9 mm-radius beads
+in a fixed asymmetric, non-coplanar pattern. For each bead, `mujoco.mj_ray`
+checks line of sight from the tracker. Another geometry on the same robot body
+can still occlude it. Fewer than three visible beads means **MISSING**, with no
+pose or RMS published. Otherwise, noisy visible points in the tracker frame
+are fitted to their known correspondences with Kabsch, producing rotation,
+translation and a point-fit RMS. The panel shows visibility and RMS for all
+three clusters; loss of tool tracking revokes approval and holds the last
+accepted pose. **Block / restore tracking** inserts/removes a physical ray
+occluder rather than forcing a visibility flag.
+
+Observations have shape `(4, 3)` per pose, ordered R/G/B/white with XYZ columns;
+the 14-pose calibration record has shape `(14, 4, 3)`, with hidden points saved
+as JSON `null`. Per-probe tracker evidence includes timestamps, visible IDs,
+pose and RMS for each cluster. The tool cluster has a fixed 14 cm standoff;
+its known rigid offset is removed when reporting the tool-tip pose. The base
+cluster also has a fixed bracket to clear the shoulder. Beads and brackets
+are non-contact visual geometry, without added inertia.
+
+This simulates tracker measurements, not RGB segmentation or RealSense depth
+processing. Occlusion includes robot meshes, tripod and active MuJoCo room
+proxies, but not the decorative theatre GLB. Camera field of view, exposure,
+marker identification errors and hardware-specific tracker protocols are not
+modelled. Run tracker tests with `python -m unittest discover -s tests -v`.
 
 ## MuJoCo environment suite
 

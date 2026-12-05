@@ -10,6 +10,7 @@ import time
 import mujoco
 import numpy as np
 from scipy.spatial.transform import Rotation
+from .tracker import OpticalTracker, MARKER_NAMES, PATTERN
 
 
 def fit_transform(sensor: np.ndarray, world: np.ndarray):
@@ -36,7 +37,7 @@ class CalibrationDemo:
         self.rng = np.random.default_rng(42)
         self.tool = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_SITE, "gripperframe")
         self.markers = [mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_SITE, f"optical_marker_{c}")
-                        for c in ("red", "green", "blue")]
+                        for c in MARKER_NAMES]
         if min(self.markers) < 0:
             raise ValueError("Calibration requires the red, green and blue tool markers")
         self.camera = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_BODY, "tracking_camera")
@@ -44,6 +45,18 @@ class CalibrationDemo:
         self.origin = model.body_pos[self.camera].copy()
         self.quat = model.body_quat[self.camera].copy()
         self.reference_origin = model.site_pos[self.reference].copy()
+        self.target_cluster = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_BODY, "target_marker_cluster")
+        self.target_origin = model.body_pos[self.target_cluster].copy()
+        self.occluder = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_GEOM, "tracker_occluder")
+        self.occluder_active = False
+        self.tracker = OpticalTracker(model, data)
+        cluster = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_BODY, "optical_marker_cluster")
+        self.tool_in_cluster = data.xmat[cluster].reshape(3, 3).T @ (
+            data.site_xpos[self.tool]-data.xpos[cluster]
+        )
+        self.tracker_frames = {name: self.tracker.sample(name) for name in self.tracker.clusters}
+        self.tracker_elapsed = 0.0
+        self.sample_evidence = []
         self.home = data.qpos.copy()
         self.home_ctrl = data.ctrl.copy()
         self.arm_actuators = [
@@ -58,7 +71,7 @@ class CalibrationDemo:
                 and model.jnt_type[model.actuator_trnid[i, 0]] == mujoco.mjtJoint.mjJNT_HINGE
             ]
         self.scale = 1.0
-        self.visible = True
+        self.visible = self.tracker_frames["tool"].tracked
         self.blocked = False
         self.running = False
         self.approved = False
@@ -115,18 +128,20 @@ class CalibrationDemo:
                 button.on_click(lambda _, action=action: self.actions.append(action))
 
     def marker_observations(self):
-        # Ground truth generates the synthetic sensor; it is never supplied to the solver.
-        rotation = self.data.xmat[self.camera].reshape(3, 3)
-        position = self.data.xpos[self.camera]
+        observation = self.tracker_frames["tool"]
+        if not observation.tracked:
+            return None
         world = self.data.site_xpos[self.markers].copy()
-        sensor = (world - position) @ rotation * self.scale
-        sensor += self.rng.normal(0, 0.00015 * self.scale, sensor.shape)
+        sensor = observation.points_camera_m.copy()*self.scale
+        world[~observation.visible] = np.nan
         return sensor, world
 
     def observation(self):
-        sensor, world = self.marker_observations()
-        # Marker offsets have zero centroid, so this reconstructs the tool origin.
-        return sensor.mean(axis=0), world.mean(axis=0)
+        observation = self.tracker_frames["tool"]
+        if not observation.tracked:
+            return None
+        tool_camera = observation.rotation @ self.tool_in_cluster+observation.translation
+        return tool_camera*self.scale, self.data.site_xpos[self.tool].copy()
 
     def begin(self):
         if not self.visible or self.blocked:
@@ -136,6 +151,7 @@ class CalibrationDemo:
         self.approved = False
         self.started = time.monotonic()
         self.samples = []
+        self.sample_evidence = []
         self.probes = []
         # Frozen deterministic baseline. Ten fit poses, four unseen validation poses.
         rng = np.random.default_rng(18)
@@ -158,11 +174,12 @@ class CalibrationDemo:
         sensor = np.array([s[0] for s in self.samples])
         world = np.array([s[1] for s in self.samples])
         try:
-            candidate = fit_transform(sensor[:10].reshape(-1, 3), world[:10].reshape(-1, 3))
+            valid = np.isfinite(sensor).all(axis=-1)
+            candidate = fit_transform(sensor[:10][valid[:10]], world[:10][valid[:10]])
             scale, rotation, translation = candidate
             predicted = scale * sensor @ rotation.T + translation
             errors = np.linalg.norm(predicted - world, axis=-1)
-            heldout = float(np.max(errors[10:]))
+            heldout = float(np.nanmax(errors[10:]))
             passed = heldout < 0.003
             if passed:
                 self.estimate = candidate
@@ -170,17 +187,17 @@ class CalibrationDemo:
                 self.ever_calibrated = True
             self.status = "APPROVED — held-out error below 3 mm." if passed else "PAUSED — validation failed."
             self.result = (
-                f"Fit RMS: {np.sqrt(np.mean(errors[:10] ** 2))*1000:.2f} mm · "
+                f"Fit RMS: {np.sqrt(np.nanmean(errors[:10] ** 2))*1000:.2f} mm · "
                 f"held-out max: {heldout*1000:.2f} mm\n\n"
                 f"14 probes · {time.monotonic()-self.started:.1f} s · "
                 f"sensor-to-metre scale: {scale:.6f}"
             )
-            record = dict(round=self.round, approved=passed, fit_poses=10, fit_points=30,
-                          heldout_poses=4, heldout_points=12, heldout_max_m=heldout,
-                          marker_ids=["red", "green", "blue"],
+            record = dict(round=self.round, approved=passed, fit_poses=10, fit_points=int(valid[:10].sum()),
+                          heldout_poses=4, heldout_points=int(valid[10:].sum()), heldout_max_m=heldout,
+                          marker_ids=list(MARKER_NAMES), tracker_frames=self.sample_evidence,
                           scale=scale, rotation=rotation.tolist(), translation=translation.tolist(),
-                          observations=sensor.tolist(), marker_positions_world=world.tolist(),
-                          tool_positions=world.mean(axis=1).tolist())
+                          observations=[[p.tolist() if np.isfinite(p).all() else None for p in pose] for pose in sensor],
+                          marker_positions_world=[[p.tolist() if np.isfinite(p).all() else None for p in pose] for pose in world])
             out = Path("recordings/calibration")
             out.mkdir(parents=True, exist_ok=True)
             (out / f"round-{time.time_ns()}.json").write_text(json.dumps(record, indent=2))
@@ -206,6 +223,14 @@ class CalibrationDemo:
 
     def advance_motion(self, dt):
         """Run at the MuJoCo physics rate so setpoints never jump at render frames."""
+        self.tracker_elapsed += dt
+        if self.tracker_elapsed >= 1/60:
+            self.tracker_elapsed %= 1/60
+            self.tracker_frames = {name: self.tracker.sample(name) for name in self.tracker.clusters}
+            self.visible = self.tracker_frames["tool"].tracked
+            if not self.visible and self.approved:
+                self.approved = False
+                self.status = "REVALIDATE — tool missing: fewer than three beads visible."
         if self.motion_time < self.motion_duration:
             self.motion_time = min(self.motion_duration, self.motion_time + dt)
             u = self.motion_time / self.motion_duration
@@ -223,7 +248,13 @@ class CalibrationDemo:
             and np.max(np.abs(speed)) < 0.035
         )
         if self.settle_time >= 0.35 and settled:
-            self.samples.append(self.marker_observations())
+            pair = self.marker_observations()
+            if pair is None:
+                self.running = False
+                self.status = "PAUSED — fewer than three tool beads visible; reposition tracker."
+                return
+            self.samples.append(pair)
+            self.sample_evidence.append({name: frame.evidence() for name, frame in self.tracker_frames.items()})
             self.probe_index += 1
             if self.probe_index == len(self.probes):
                 self.finish()
@@ -254,17 +285,30 @@ class CalibrationDemo:
             self.scale = 1000.0 if self.scale == 1 else 1.0
             self.status = "REVALIDATE — sensor scale changed; run diagnostic probes."
         elif action == "occlusion":
-            self.visible = not self.visible
-            self.status = "PAUSED — tracking unavailable." if not self.visible else "REVALIDATE — tracking restored."
+            self.occluder_active = not self.occluder_active
+            if self.occluder_active:
+                self.model.geom_pos[self.occluder] = (
+                    self.data.xpos[self.camera]+self.data.site_xpos[self.tool]
+                )/2
+                self.model.geom_quat[self.occluder] = Rotation.from_matrix(
+                    self.data.xmat[self.camera].reshape(3, 3)
+                ).as_quat()[[3, 0, 1, 2]]
+            else:
+                self.model.geom_pos[self.occluder] = (0, 0, -5)
+            self.status = "PAUSED — physical occluder inserted." if self.occluder_active else "REVALIDATE — occluder removed."
         elif action == "reference":
             self.model.site_pos[self.reference] += (0.08, 0.04, 0.02)
+            self.model.body_pos[self.target_cluster] += (0.08, 0.04, 0.02)
             self.blocked = True
             self.status = "PAUSED — fixed reference moved. Reset required; no automatic approval."
         elif action == "reset":
             self.model.body_pos[self.camera] = self.origin
             self.model.body_quat[self.camera] = self.quat
             self.model.site_pos[self.reference] = self.reference_origin
-            self.scale, self.visible, self.blocked = 1.0, True, False
+            self.model.body_pos[self.target_cluster] = self.target_origin
+            self.model.geom_pos[self.occluder] = (0, 0, -5)
+            self.occluder_active = False
+            self.scale, self.blocked = 1.0, False
             self.ever_calibrated = False
             self.accepted_pose = None
             self.start_motion(self.home_ctrl)
@@ -275,8 +319,7 @@ class CalibrationDemo:
         while self.actions:
             self.action(self.actions.popleft())
         if self.visible:
-            marker_sensor, marker_world = self.marker_observations()
-            sensor, world = marker_sensor.mean(0), marker_world.mean(0)
+            sensor, world = self.observation()
             scale, rotation, translation = self.estimate
             predicted = scale * sensor @ rotation.T + translation
             self.error_mm = float(np.linalg.norm(predicted - world) * 1000)
@@ -285,15 +328,7 @@ class CalibrationDemo:
             self.line.points = np.array([[world, predicted]], dtype=np.float32)
             if self.approved and self.error_mm < 3:
                 self.accepted_pose = predicted.copy()
-                # Three identified non-collinear points determine the cluster's rigid pose.
-                reconstructed = scale * marker_sensor @ rotation.T + translation
-                template = self.model.site_pos[self.markers]
-                u, _, vt = np.linalg.svd(
-                    (template-template.mean(0)).T @ (reconstructed-reconstructed.mean(0))
-                )
-                correction = np.eye(3)
-                correction[-1, -1] = np.linalg.det(vt.T @ u.T)
-                pose_rotation = vt.T @ correction @ u.T
+                pose_rotation = rotation @ self.tracker_frames["tool"].rotation
                 self.tracked_frame.position = predicted
                 self.tracked_frame.wxyz = Rotation.from_matrix(pose_rotation).as_quat()[[3, 0, 1, 2]]
         self.tracked_frame.visible = self.accepted_pose is not None
@@ -308,7 +343,12 @@ class CalibrationDemo:
             f"Live tool alignment error: **{self.error_mm:.1f} mm**\n\n"
             f"Probe: {len(self.samples)}/14 · Tracking: {'visible' if self.visible else 'occluded'}\n\n"
             f"Command speed cap: {np.rad2deg(self.max_speed):.0f}°/s · eased motion\n\n"
-            "Optical target: **3 beads — red / green / blue**, rigid asymmetric triangle.\n\n"
+            "Optical clusters: **4 beads; minimum 3 visible**.\n\n"
+            + "\n\n".join(
+                f"{name}: {int(frame.visible.sum())}/4 · "
+                + (f"RMS {frame.rms_m*1000:.2f} mm" if frame.tracked else "MISSING")
+                for name, frame in self.tracker_frames.items()
+            ) + "\n\n"
             f"{self.result}\n\n"
             "**Red:** naive pose using the last transform, even after a fault. "
             "**Blue:** accepted pose after validation. **Amber:** last accepted pose held during a fault. "
