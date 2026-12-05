@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+room="${1:-orthopaedic_theatre}"
+port="${FRAMESAFE_ROOM_PORT:-8081}"
+workspace="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+
+cd "$workspace"
+exec python -m framesafe_sim.cli --room "$room" --host 127.0.0.1 --port "$port"
