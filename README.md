@@ -20,3 +20,32 @@ Read [PROJECT_CONTEXT.md](PROJECT_CONTEXT.md) before implementation.
 ## Status
 
 Hackathon implementation in progress.
+
+## MuJoCo environment suite
+
+The initial environment package contains three calibration topologies:
+
+- `commissioning_lab`: fixed external camera, training split;
+- `orthopaedic_theatre`: external optical tracker plus fixed reference, training split;
+- `laparoscopic_theatre`: wrist-camera topology, held-out split.
+
+On the NUC, validate that all rooms compose with the SO-101 model:
+
+```bash
+python -m framesafe_sim.cli --all-rooms
+```
+
+Launch the first browser-viewable theatre on private loopback port 8081:
+
+```bash
+./scripts/start-room orthopaedic_theatre
+```
+
+From the Mac, create a private tunnel and open `http://127.0.0.1:8081`:
+
+```bash
+ssh -N -L 8081:127.0.0.1:8081 robotics
+```
+
+These rooms are simulation-only. Room appearance is secondary to their distinct
+calibration topology, observability, fault injection, and held-out evaluation.
