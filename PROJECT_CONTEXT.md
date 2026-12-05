@@ -10,8 +10,12 @@ and sensor relate, then verifies that they agree about units, coordinate frames,
 timing, calibration, and failure behaviour before the simulated robot is
 allowed to act.
 
-The hackathon implementation uses only an SO-101 digital twin. Do not connect,
-calibrate, torque-enable, or command the physical SO-101.
+The current live MuJoCo demo uses the standard Menagerie Stanford TidyBot and
+RealSense D435i models, following the user's model selection. Earlier SO-101
+references below describe the original MVP consumer; the same calibration
+contract now applies to TidyBot. Camera observations are synthetic positions,
+not rendered RGB/depth detections. Do not connect, calibrate, torque-enable,
+or command the physical SO-101.
 
 ## Configuration and commissioning workflow
 

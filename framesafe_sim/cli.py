@@ -14,10 +14,13 @@ from .rooms import ROOMS
 from .viewer import run_browser
 
 
+DEFAULT_MENAGERIE = Path(
+    os.environ.get("FRAMESAFE_MENAGERIE", "~/robotics/models/mujoco_menagerie")
+).expanduser()
 DEFAULT_ROBOT_MODEL = Path(
     os.environ.get(
         "FRAMESAFE_ROBOT_MODEL",
-        Path(__file__).resolve().parents[1] / "assets/models/omron_moma_tm5_700.xml",
+        DEFAULT_MENAGERIE / "stanford_tidybot/tidybot.xml",
     )
 ).expanduser()
 DEFAULT_THEATRE_GLB = Path(
@@ -32,7 +35,11 @@ def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--room", choices=sorted(ROOMS), default="orthopaedic_theatre")
     parser.add_argument("--robot-xml", type=Path, default=DEFAULT_ROBOT_MODEL)
-    parser.add_argument("--robot-root-body", default="base")
+    parser.add_argument("--robot-root-body")
+    parser.add_argument(
+        "--camera-xml", type=Path,
+        default=DEFAULT_MENAGERIE / "realsense_d435i/d435i.xml",
+    )
     parser.add_argument("--robot-mount", type=float, nargs=3, metavar=("X", "Y", "Z"))
     parser.add_argument("--visual-glb", type=Path)
     parser.add_argument("--host", default="127.0.0.1")
@@ -47,6 +54,7 @@ def _summary(
     robot_xml: Path,
     robot_root_body: str = "base",
     robot_mount_position: tuple[float, float, float] | None = None,
+    camera_xml: Path | None = None,
 ) -> dict[str, object]:
     room = ROOMS[room_name]
     model = load_model(
@@ -54,6 +62,7 @@ def _summary(
         room,
         robot_root_body=robot_root_body,
         robot_mount_position=robot_mount_position,
+        camera_xml=camera_xml,
     )
     data = mujoco.MjData(model)
     if model.nkey:
@@ -80,11 +89,13 @@ def _summary(
 
 def main() -> int:
     args = _parser().parse_args()
+    if args.robot_root_body is None:
+        args.robot_root_body = "base_link" if args.robot_xml.name == "tidybot.xml" else "base"
     robot_mount_position = (
         tuple(args.robot_mount)
         if args.robot_mount is not None
         else (-0.45, -0.90, 0.0)
-        if args.robot_xml.name == "omron_moma_tm5_700.xml"
+        if args.robot_xml.name in {"omron_moma_tm5_700.xml", "tidybot.xml"}
         else None
     )
     if args.all_rooms:
@@ -96,6 +107,7 @@ def main() -> int:
                         args.robot_xml,
                         args.robot_root_body,
                         robot_mount_position,
+                        args.camera_xml,
                     )
                     for name in ROOMS
                 ],
@@ -121,6 +133,7 @@ def main() -> int:
         room,
         robot_root_body=args.robot_root_body,
         robot_mount_position=robot_mount_position,
+        camera_xml=args.camera_xml,
     )
     data = mujoco.MjData(model)
     if model.nkey:
@@ -134,6 +147,7 @@ def main() -> int:
                     args.robot_xml,
                     args.robot_root_body,
                     robot_mount_position,
+                    args.camera_xml,
                 ),
                 indent=2,
             )

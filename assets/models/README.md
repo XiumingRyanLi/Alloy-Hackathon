@@ -1,5 +1,23 @@
 # Hardware model provenance
 
+## Current defaults: Stanford TidyBot and RealSense D435i
+
+The current demo loads original model files and meshes from MuJoCo Menagerie,
+revision `526cc497b73413ecd990200b926be9357c6e6b26`.
+
+- `stanford_tidybot/tidybot.xml`: MIT licence for the base; the Kinova Gen3 and
+  Robotiq gripper retain their upstream component licences as documented in
+  the model README.
+- `realsense_d435i/d435i.xml`: Apache-2.0.
+- https://github.com/google-deepmind/mujoco_menagerie/tree/main/stanford_tidybot
+- https://github.com/google-deepmind/mujoco_menagerie/tree/main/realsense_d435i
+
+Models, meshes and licence files remain together in the external Menagerie
+checkout. FrameSafe composes them at runtime and adds calibration frame sites;
+it does not replace their mesh geometry with primitives.
+
+The descriptions below document the earlier optional proxies.
+
 ## OMRON MoMa proxy
 
 FrameSafe models the thesis-era MoMa as an OMRON LD-60 mobile base carrying a

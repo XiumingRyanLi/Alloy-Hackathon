@@ -13,8 +13,8 @@ robot-to-camera transform geometrically, and verifies it on held-out motions.
 
 It tests whether units, coordinate frames, timing, calibration, and failure
 behaviour still mean what the robot expects. The main hackathon demonstration
-recreates the thesis setup: an OMRON LD-60 + TM5-700 mobile manipulator observed
-by an NDI Polaris Vega optical tracker. The earlier SO-101 model remains usable
+uses the standard MuJoCo Menagerie Stanford TidyBot and RealSense D435i models.
+The earlier SO-101 model remains usable
 through `--robot-xml`; no physical robot or medical device is controlled.
 
 Read [PROJECT_CONTEXT.md](PROJECT_CONTEXT.md) before implementation.
@@ -28,10 +28,10 @@ Hackathon implementation in progress.
 Launch `./scripts/start-room orthopaedic_theatre` and open the browser viewer.
 The **Break My Calibration** panel offers a complete deterministic demo:
 
-1. Click **Run calibration / recover**. The TM arm performs 14 probe poses.
+1. Click **Run calibration / recover**. TidyBot's Kinova arm performs 14 probe poses.
    Ten measured tool positions fit a sensor-to-world similarity transform;
    four held-out positions must have less than 3 mm maximum error.
-2. Click **Bump Polaris camera** and watch the red reconstructed tool position
+2. Click **Bump RealSense camera** and watch the red reconstructed tool position
    diverge. Run calibration again to recover the relationship.
 3. Click **Send millimetres** and repeat. The solver estimates the unit scale
    as well as rotation and translation.
@@ -42,7 +42,7 @@ The green/red sphere and connecting line show the estimated tool position and
 alignment error. Evidence is saved under `recordings/calibration/` as JSON with
 raw observation pairs, transform, fit/validation counts, and held-out error.
 
-This slice uses a synthetic Polaris position stream with 0.15 mm Gaussian
+This slice uses a synthetic camera-frame position stream with 0.15 mm Gaussian
 noise and a fixed seeded probe sequence. Fault notifications are provided by
 the fault injector. Automatic fault diagnosis, full orientation/hand-eye
 calibration, learned probe selection, Alloy uploads, Antioch evaluation and
@@ -57,7 +57,7 @@ The initial environment package contains three calibration topologies:
 - `orthopaedic_theatre`: external optical tracker plus fixed reference, training split;
 - `laparoscopic_theatre`: wrist-camera topology, held-out split.
 
-On the NUC, validate all rooms with the default MoMa model:
+On the NUC, validate all rooms with the default TidyBot model:
 
 ```bash
 python -m framesafe_sim.cli --all-rooms
@@ -78,20 +78,28 @@ ssh -N -L 8081:127.0.0.1:8081 robotics
 These rooms are simulation-only. Room appearance is secondary to their distinct
 calibration topology, observability, fault injection, and held-out evaluation.
 
-### Robot and tracker model
+### Standard robot and camera models
 
-`assets/models/omron_moma_tm5_700.xml` is a controllable, six-joint simulation
-proxy of the thesis platform. It uses the published LD-60 envelope and TM5-700
-kinematic dimensions. The theatre's Polaris Vega proxy uses NDI's published
-591 × 103 × 106 mm envelope and exposes `polaris_vega_frame`; the MoMa exposes
-`moma_base_frame` and `gripperframe`. These named frames are the calibration
-contract used by FrameSafe.
+The default assets come from [MuJoCo Menagerie](https://github.com/google-deepmind/mujoco_menagerie),
+pinned to `526cc497b73413ecd990200b926be9357c6e6b26`:
 
-The proxies are not manufacturer CAD and are not suitable for clinical,
-clearance, collision-safety, or certification decisions. Techman publishes BSD
-licensed TM5-700 descriptions in `TechmanRobotInc/tmr_ros2`; official OMRON
-LD-60 CAD requires an OMRON download account. See
-[`assets/models/README.md`](assets/models/README.md) for provenance.
+```bash
+git clone --filter=blob:none --sparse https://github.com/google-deepmind/mujoco_menagerie.git ~/robotics/models/mujoco_menagerie
+git -C ~/robotics/models/mujoco_menagerie sparse-checkout set stanford_tidybot realsense_d435i
+git -C ~/robotics/models/mujoco_menagerie checkout 526cc497b73413ecd990200b926be9357c6e6b26
+```
+
+Set `FRAMESAFE_MENAGERIE` if using another checkout. Original model files,
+meshes and licences stay in that checkout. TidyBot has 18 joints and 11
+actuators; the seven Kinova arm actuators perform probes while the planar base
+and Robotiq gripper keep their initial commands. The composer adds named
+`robot_base_frame`, `gripperframe` and `tracking_camera_frame` sites and mounts
+the real D435i mesh in the external camera body. The original kinematics,
+inertias, gripper linkage and position controllers are retained.
+
+The camera currently supplies synthetic 3D tool observations. Its mesh does
+not imply RGB/depth rendering or a marker detector; those are future work.
+The previous hand-authored MoMa XML remains as an optional historical asset.
 
 The orthopaedic theatre overlays the
 [Tevy Operating Theatre v2](https://tevy.dev/models/operating-theatre) CC0 GLB

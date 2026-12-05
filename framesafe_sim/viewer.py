@@ -115,7 +115,9 @@ class MujocoViserScene:
         site_labels = {
             "fixed_reference": "Fixed Reference",
             "tracked_target": "Tracked Target",
-            "gripperframe": "TM5-700 Tool Frame",
+            "gripperframe": "Tool Frame",
+            "tracking_camera_frame": "RealSense D435i",
+            "robot_base_frame": "Stanford TidyBot",
             "polaris_vega_frame": "NDI Polaris Vega",
             "moma_base_frame": "OMRON MoMa",
         }
@@ -189,21 +191,18 @@ def run_browser(
 
     @server.on_client_connect
     def _(client: viser.ClientHandle) -> None:
-        client.camera.position = (2.35, -2.75, 1.75)
-        client.camera.look_at = (-0.25, 0.05, 0.62)
+        client.camera.position = (-1.6, -2.7, 1.65)
+        client.camera.look_at = (-0.20, -0.40, 0.75)
         client.camera.up_direction = (0.0, 0.0, 1.0)
 
     server.gui.add_markdown(
-        f"# {title}\n\n{description}\n\n"
-        f"**Calibration topology:** `{camera_mode}`\n\n"
-        f"**Visual asset:** `{visual_glb or 'procedural'}`\n\n"
-        "Simulation only. No physical robot is commanded."
+        f"### {title}\n\n{description}\n\nSimulation only."
     )
 
     demo = None
     if (
-        model.nu == 6
-        and mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_SITE, "polaris_vega_frame") >= 0
+        mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_SITE, "gripperframe") >= 0
+        and mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_SITE, "tracking_camera_frame") >= 0
     ):
         demo = CalibrationDemo(server, model, data)
 

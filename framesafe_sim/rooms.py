@@ -25,7 +25,7 @@ class RoomDefinition:
 COMMISSIONING_LAB = RoomDefinition(
     name="commissioning_lab",
     title="Commissioning Lab",
-    description="SO-101 with a fixed external pose camera and calibration target.",
+    description="Robot with a fixed external pose camera and calibration target.",
     camera_mode="eye_to_hand",
     split="train",
     camera_body="tracking_camera",
@@ -69,7 +69,7 @@ ORTHOPAEDIC_THEATRE = RoomDefinition(
     name="orthopaedic_theatre",
     title="Orthopaedic Theatre",
     description=(
-        "OMRON MoMa with an NDI Polaris Vega optical tracker, patient reference, "
+        "Stanford TidyBot with a RealSense D435i camera, fixed reference, "
         "and tracked tool target."
     ),
     camera_mode="eye_to_hand_with_reference",
@@ -87,8 +87,6 @@ ORTHOPAEDIC_THEATRE = RoomDefinition(
         "or_robot_mount",
         "patient_phantom",
         "sterile_drape",
-        "tracker_pole",
-        "tracker_boom",
         "monitor_cart",
         "monitor",
     ),
@@ -118,22 +116,9 @@ ORTHOPAEDIC_THEATRE = RoomDefinition(
             rgba="0.28 0.30 0.33 1" contype="0" conaffinity="0"/>
       <geom name="tracker_boom" type="box" pos="0.32 -0.72 1.37" size="0.32 0.030 0.030"
             rgba="0.28 0.30 0.33 1" contype="0" conaffinity="0"/>
-      <!-- Polaris Vega dimensional proxy: published envelope 591 x 103 x 106 mm. -->
       <body name="tracking_camera" pos="0.00 -0.72 1.34" euler="1.30 0 0">
-        <geom name="polaris_vega_body" type="box" size="0.2955 0.0515 0.053"
-              rgba="0.72 0.74 0.76 1" contype="0" conaffinity="0"/>
-        <geom name="polaris_vega_left_cap" type="box" pos="-0.267 0 0" size="0.029 0.054 0.056"
-              rgba="0.055 0.065 0.075 1" contype="0" conaffinity="0"/>
-        <geom name="polaris_vega_right_cap" type="box" pos="0.267 0 0" size="0.029 0.054 0.056"
-              rgba="0.055 0.065 0.075 1" contype="0" conaffinity="0"/>
-        <geom name="tracker_left_lens" type="cylinder" pos="-0.165 -0.058 0" euler="1.5708 0 0"
-              size="0.027 0.009" rgba="0.03 0.08 0.12 1" contype="0" conaffinity="0"/>
-        <geom name="tracker_right_lens" type="cylinder" pos="0.165 -0.058 0" euler="1.5708 0 0"
-              size="0.027 0.009" rgba="0.03 0.08 0.12 1" contype="0" conaffinity="0"/>
-        <geom name="tracker_status" type="box" pos="0 -0.057 -0.034" size="0.038 0.008 0.006"
-              rgba="0.10 0.75 0.28 1" contype="0" conaffinity="0"/>
-        <site name="polaris_vega_frame" type="sphere" size="0.012" rgba="0.1 0.6 1 1"/>
-        <camera name="optical_tracking_camera" fovy="48"/>
+        <site name="tracking_camera_frame" type="sphere" size="0.012" rgba="0.1 0.6 1 1"/>
+        <camera name="external_tracking_camera" fovy="48"/>
       </body>
       <geom name="monitor_cart" type="box" pos="0.70 0.55 0.34" size="0.18 0.20 0.34"
             rgba="0.65 0.68 0.70 1" contype="0" conaffinity="0"/>

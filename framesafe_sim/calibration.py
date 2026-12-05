@@ -41,6 +41,14 @@ class CalibrationDemo:
         self.quat = model.body_quat[self.camera].copy()
         self.reference_origin = model.site_pos[self.reference].copy()
         self.home = data.qpos.copy()
+        self.home_ctrl = data.ctrl.copy()
+        self.arm_actuators = [
+            i for i in range(model.nu)
+            if (mujoco.mj_id2name(model, mujoco.mjtObj.mjOBJ_ACTUATOR, i) or "").startswith("joint_")
+            and (mujoco.mj_id2name(model, mujoco.mjtObj.mjOBJ_ACTUATOR, i) or "")[6:].isdigit()
+        ]
+        if not self.arm_actuators:
+            self.arm_actuators = list(range(model.nu))
         self.scale = 1.0
         self.visible = True
         self.blocked = False
@@ -65,7 +73,7 @@ class CalibrationDemo:
             self.panel = server.gui.add_markdown("")
             for label, action in [
                 ("Run calibration / recover", "calibrate"),
-                ("Bump Polaris camera", "camera"),
+                ("Bump RealSense camera", "camera"),
                 ("Send millimetres", "units"),
                 ("Block / restore tracking", "occlusion"),
                 ("Move fixed reference", "reference"),
@@ -94,9 +102,12 @@ class CalibrationDemo:
         # Frozen deterministic baseline. Ten fit poses, four unseen validation poses.
         rng = np.random.default_rng(18)
         for _ in range(14):
-            q = self.home.copy()
-            q[:3] += rng.uniform(-0.42, 0.42, 3)
-            q[4] += rng.uniform(-0.25, 0.25)
+            q = self.home_ctrl.copy()
+            for i in self.arm_actuators:
+                q[i] += rng.uniform(-0.30, 0.30)
+                if self.model.actuator_ctrllimited[i]:
+                    lo, hi = self.model.actuator_ctrlrange[i]
+                    q[i] = np.clip(q[i], lo + 0.02, hi - 0.02)
             self.probes.append(q)
         self.running = True
         self.probe_index = 0
@@ -134,7 +145,7 @@ class CalibrationDemo:
             self.status = "PAUSED — insufficient observability."
             self.result = str(exc)
         self.running = False
-        self.data.ctrl[:] = self.home[:self.model.nu]
+        self.data.ctrl[:] = self.home_ctrl
 
     def action(self, action):
         self.running = False
@@ -163,17 +174,21 @@ class CalibrationDemo:
             self.scale, self.visible, self.blocked = 1.0, True, False
             self.data.qpos[:] = self.home
             self.data.qvel[:] = 0
-            self.data.ctrl[:] = self.home[:self.model.nu]
+            self.data.ctrl[:] = self.home_ctrl
             self.status = "UNCONFIGURED — challenge reset. Run calibration."
             self.result = "No calibration approved for this round."
         if action != "calibrate":
-            self.data.ctrl[:] = self.data.qpos[:self.model.nu]
+            # Hold current arm/base joints; the gripper uses a tendon actuator.
+            for i in range(self.model.nu):
+                if self.model.actuator_trntype[i] == mujoco.mjtTrn.mjTRN_JOINT:
+                    joint = self.model.actuator_trnid[i, 0]
+                    self.data.ctrl[i] = self.data.qpos[self.model.jnt_qposadr[joint]]
 
     def tick(self, dt):
         while self.actions:
             self.action(self.actions.popleft())
         if self.running:
-            self.data.ctrl[:] = self.probes[self.probe_index][:self.model.nu]
+            self.data.ctrl[:] = self.probes[self.probe_index]
             self.probe_elapsed += dt
             if self.probe_elapsed >= 0.8:
                 self.samples.append(self.observation())
