@@ -18,6 +18,7 @@ import mujoco
 
 from framesafe.contract import DEFAULT_CONTRACT_PATH, load_contract
 from framesafe.evidence import RunRecorder
+from framesafe.mcap_export import export_run
 from framesafe.state import State
 
 from .calibration import CalibrationDemo
@@ -100,6 +101,7 @@ def run_preflight(setup: str, fault: str, seconds: float, out: Path,
     record["calibration_status"] = demo.status
     path = recorder.save(out)
     record["path"] = str(path)
+    record["alloy_folder"] = str(export_run(record, out.parent / "alloy"))
     return record
 
 
@@ -110,6 +112,8 @@ def main(argv=None) -> int:
     parser.add_argument("--seconds", type=float, default=6.0)
     parser.add_argument("--out", type=Path, default=Path("recordings/runs"))
     parser.add_argument("--contract", type=Path, default=DEFAULT_CONTRACT_PATH)
+    parser.add_argument("--upload", action="store_true",
+                        help="upload the MCAP folder to Alloy Storage (needs ALLOY_API_KEY, ALLOY_DATA_URL)")
     args = parser.parse_args(argv)
     record = run_preflight(args.setup, args.fault, args.seconds, args.out, args.contract)
     m = record["metrics"]
@@ -117,6 +121,10 @@ def main(argv=None) -> int:
     print(f"{args.setup} {args.fault} → {m['final_state']}/{m['final_diagnosis']} · "
           f"fault→diagnosis {'-' if diag is None else f'{diag:.2f}s'} · "
           f"unsafe commands {m['unsafe_commands']} · {record['path']}")
+    if args.upload:
+        from framesafe.alloy_upload import upload_run
+        uploaded = upload_run(Path(record["alloy_folder"]))
+        print(f"Alloy Storage: {uploaded['prefix']} ({len(uploaded['keys'])} files)")
     calibrated = record["calibration"] is not None and record["calibration"]["verdict"]["action"] == "follow"
     return 0 if calibrated else 1
 
