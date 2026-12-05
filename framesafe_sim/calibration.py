@@ -10,7 +10,20 @@ import time
 import mujoco
 import numpy as np
 from scipy.spatial.transform import Rotation
-from .tracker import OpticalTracker, MARKER_NAMES, PATTERN
+
+from framesafe.contract import load_contract
+from framesafe.gate import CalibrationResult, ClusterReading, Tick
+from framesafe.state import State, Workflow
+from .tracker import OpticalTracker, MARKER_NAMES, PATTERN, TrackerObservation
+
+
+def reading_from_observation(observation: TrackerObservation, scale: float) -> ClusterReading:
+    """What the integration receives: the tracker's pose, in the units it is sent in."""
+    return ClusterReading(
+        observation.tracked, int(observation.visible.sum()), observation.rms_m,
+        observation.rotation, None if not observation.tracked else observation.translation*scale,
+        observation.timestamp_s,
+    )
 
 
 def fit_transform(sensor: np.ndarray, world: np.ndarray):
@@ -31,8 +44,16 @@ def fit_transform(sensor: np.ndarray, world: np.ndarray):
 class CalibrationDemo:
     """Main-thread state machine. UI callbacks only enqueue actions."""
 
-    def __init__(self, server, model, data):
+    def __init__(self, server, model, data, contract=None, recorder=None):
         self.server, self.model, self.data = server, model, data
+        self.workflow = Workflow(contract or load_contract())
+        self.recorder = recorder
+        self.verdict = None
+        self.tracker_hold = False
+        self.reference_cluster = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_BODY,
+                                                   "base_reference_marker_cluster")
+        self.reference_cluster_origin = (model.body_pos[self.reference_cluster].copy()
+                                         if self.reference_cluster >= 0 else None)
         self.actions = deque()
         self.rng = np.random.default_rng(42)
         self.tool = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_SITE, "gripperframe")
@@ -122,6 +143,7 @@ class CalibrationDemo:
                 ("Send millimetres", "units"),
                 ("Block / restore tracking", "occlusion"),
                 ("Move fixed reference", "reference"),
+                ("Freeze tracker clock (stale)", "stale"),
                 ("Reset challenge", "reset"),
             ]:
                 button = server.gui.add_button(label)
@@ -146,6 +168,9 @@ class CalibrationDemo:
     def begin(self):
         if not self.visible or self.blocked:
             self.status = "PAUSED — restore tracking or reset the moved reference first."
+            return
+        if not self.workflow.start_calibration(self.data.time):
+            self.status = "PAUSED — reference integrity latched; Reset challenge before recalibrating."
             return
         self.round += 1
         self.approved = False
@@ -180,12 +205,20 @@ class CalibrationDemo:
             predicted = scale * sensor @ rotation.T + translation
             errors = np.linalg.norm(predicted - world, axis=-1)
             heldout = float(np.nanmax(errors[10:]))
-            passed = heldout < 0.003
+            result = CalibrationResult(
+                float(scale), rotation, translation, int(valid[:10].sum()), heldout,
+                reading_from_observation(self.tracker_frames["base_reference"], self.scale),
+            )
+            verdict = self.workflow.calibration_result(result, self.data.time)
+            if self.recorder is not None:
+                self.recorder.set_calibration(result, verdict)
+            passed = verdict.action == "follow"
             if passed:
                 self.estimate = candidate
                 self.approved = True
                 self.ever_calibrated = True
-            self.status = "APPROVED — held-out error below 3 mm." if passed else "PAUSED — validation failed."
+            self.status = (f"{self.workflow.state.value} — gate: {verdict.diagnosis}"
+                           + ("" if passed else f" (failed: {', '.join(verdict.failed)})"))
             self.result = (
                 f"Fit RMS: {np.sqrt(np.nanmean(errors[:10] ** 2))*1000:.2f} mm · "
                 f"held-out max: {heldout*1000:.2f} mm\n\n"
@@ -196,16 +229,24 @@ class CalibrationDemo:
                           heldout_poses=4, heldout_points=int(valid[10:].sum()), heldout_max_m=heldout,
                           marker_ids=list(MARKER_NAMES), tracker_frames=self.sample_evidence,
                           scale=scale, rotation=rotation.tolist(), translation=translation.tolist(),
+                          gate_verdict=verdict.to_dict(), contract_version=self.workflow.contract.version,
                           observations=[[p.tolist() if np.isfinite(p).all() else None for p in pose] for pose in sensor],
                           marker_positions_world=[[p.tolist() if np.isfinite(p).all() else None for p in pose] for pose in world])
             out = Path("recordings/calibration")
             out.mkdir(parents=True, exist_ok=True)
             (out / f"round-{time.time_ns()}.json").write_text(json.dumps(record, indent=2))
         except ValueError as exc:
+            self.abort_calibration()
             self.status = "PAUSED — insufficient observability."
             self.result = str(exc)
         self.running = False
         self.start_motion(self.home_ctrl)
+
+    def abort_calibration(self):
+        """An interrupted probe run is evidence of nothing: report zero coverage to the gate."""
+        if self.workflow.state is State.TESTING:
+            failed = CalibrationResult(float("nan"), np.eye(3), np.zeros(3), 0, float("inf"), None)
+            self.workflow.calibration_result(failed, self.data.time)
 
     def start_motion(self, target):
         self.motion_start = self.data.ctrl.copy()
@@ -226,11 +267,9 @@ class CalibrationDemo:
         self.tracker_elapsed += dt
         if self.tracker_elapsed >= 1/60:
             self.tracker_elapsed %= 1/60
-            self.tracker_frames = {name: self.tracker.sample(name) for name in self.tracker.clusters}
+            if not self.tracker_hold:  # Stale fault: the tracker stops publishing new frames.
+                self.tracker_frames = {name: self.tracker.sample(name) for name in self.tracker.clusters}
             self.visible = self.tracker_frames["tool"].tracked
-            if not self.visible and self.approved:
-                self.approved = False
-                self.status = "REVALIDATE — tool missing: fewer than three beads visible."
         if self.motion_time < self.motion_duration:
             self.motion_time = min(self.motion_duration, self.motion_time + dt)
             u = self.motion_time / self.motion_duration
@@ -251,6 +290,7 @@ class CalibrationDemo:
             pair = self.marker_observations()
             if pair is None:
                 self.running = False
+                self.abort_calibration()
                 self.status = "PAUSED — fewer than three tool beads visible; reposition tracker."
                 return
             self.samples.append(pair)
@@ -262,6 +302,7 @@ class CalibrationDemo:
                 self.start_motion(self.probes[self.probe_index])
         elif self.settle_time > 4.0:
             self.running = False
+            self.abort_calibration()
             self.motion_duration = 0.0
             self.status = "PAUSED — joint did not settle; inspect collision geometry."
 
@@ -270,9 +311,17 @@ class CalibrationDemo:
             self.max_speed = np.deg2rad(action[1])
             self.start_motion(self.motion_target)
             return
-        self.running = False
-        self.approved = False
-        self.motion_duration = 0.0
+        if action in ("calibrate", "reset"):
+            self.running = False
+            self.motion_duration = 0.0
+        else:
+            if self.running:  # A fault during probing invalidates this calibration run.
+                self.running = False
+                self.motion_duration = 0.0
+                self.abort_calibration()
+            if self.recorder is not None:
+                self.recorder.mark_fault(self.data.time, action)
+        # Faults only change the simulated world; the gate must notice them itself.
         if action == "calibrate":
             self.begin()
         elif action == "camera":
@@ -280,10 +329,8 @@ class CalibrationDemo:
             old = Rotation.from_quat(self.model.body_quat[self.camera][[1, 2, 3, 0]])
             new = Rotation.from_rotvec(self.rng.uniform(-0.25, 0.25, 3)) * old
             self.model.body_quat[self.camera] = new.as_quat()[[3, 0, 1, 2]]
-            self.status = "REVALIDATE — tracker pose changed; calibration approval revoked."
         elif action == "units":
             self.scale = 1000.0 if self.scale == 1 else 1.0
-            self.status = "REVALIDATE — sensor scale changed; run diagnostic probes."
         elif action == "occlusion":
             self.occluder_active = not self.occluder_active
             if self.occluder_active:
@@ -295,29 +342,58 @@ class CalibrationDemo:
                 ).as_quat()[[3, 0, 1, 2]]
             else:
                 self.model.geom_pos[self.occluder] = (0, 0, -5)
-            self.status = "PAUSED — physical occluder inserted." if self.occluder_active else "REVALIDATE — occluder removed."
         elif action == "reference":
             self.model.site_pos[self.reference] += (0.08, 0.04, 0.02)
             self.model.body_pos[self.target_cluster] += (0.08, 0.04, 0.02)
-            self.blocked = True
-            self.status = "PAUSED — fixed reference moved. Reset required; no automatic approval."
+            if self.reference_cluster >= 0:  # Displace the base-reference beads the gate watches.
+                self.model.body_pos[self.reference_cluster] += (0.03, 0.0, 0.0)
+        elif action == "stale":
+            self.tracker_hold = not self.tracker_hold
         elif action == "reset":
             self.model.body_pos[self.camera] = self.origin
             self.model.body_quat[self.camera] = self.quat
             self.model.site_pos[self.reference] = self.reference_origin
             self.model.body_pos[self.target_cluster] = self.target_origin
+            if self.reference_cluster >= 0:
+                self.model.body_pos[self.reference_cluster] = self.reference_cluster_origin
             self.model.geom_pos[self.occluder] = (0, 0, -5)
             self.occluder_active = False
+            self.tracker_hold = False
             self.scale, self.blocked = 1.0, False
+            self.approved = False
             self.ever_calibrated = False
             self.accepted_pose = None
+            self.workflow.reset(self.data.time)
             self.start_motion(self.home_ctrl)
             self.status = "UNCONFIGURED — challenge reset. Run calibration."
             self.result = "No calibration approved for this round."
 
+    def gate_tick(self):
+        """Hand this frame's tracker evidence and the robot's FK tool pose to the gate."""
+        if self.running:
+            return
+        observed = self.observation()
+        tick = Tick(
+            float(self.data.time),
+            {name: reading_from_observation(frame, self.scale) for name, frame in self.tracker_frames.items()},
+            None if observed is None else observed[0],
+            self.data.site_xpos[self.tool].copy(),
+        )
+        before = self.workflow.state
+        self.verdict = self.workflow.tick(tick)
+        self.approved = self.workflow.may_act
+        if self.recorder is not None:
+            self.recorder.observe(tick.now_s, self.workflow.state, self.verdict,
+                                  commanded=self.workflow.may_act)
+        if self.workflow.state is not before or self.workflow.state in (State.PAUSED, State.REVALIDATE):
+            failed = ", ".join(self.verdict.failed)
+            self.status = (f"{self.workflow.state.value} — gate: {self.verdict.diagnosis}"
+                           + (f" (failed: {failed})" if failed else ""))
+
     def tick(self, dt):
         while self.actions:
             self.action(self.actions.popleft())
+        self.gate_tick()
         if self.visible:
             sensor, world = self.observation()
             scale, rotation, translation = self.estimate
@@ -326,7 +402,7 @@ class CalibrationDemo:
             self.ghost.position = predicted
             self.ghost.color = (245, 65, 65)
             self.line.points = np.array([[world, predicted]], dtype=np.float32)
-            if self.approved and self.error_mm < 3:
+            if self.workflow.may_act:  # Only gate-approved data reaches the consumer.
                 self.accepted_pose = predicted.copy()
                 pose_rotation = rotation @ self.tracker_frames["tool"].rotation
                 self.tracked_frame.position = predicted
@@ -353,6 +429,8 @@ class CalibrationDemo:
             "**Red:** naive pose using the last transform, even after a fault. "
             "**Blue:** accepted pose after validation. **Amber:** last accepted pose held during a fault. "
             "Pose markers compare interpretations; arm motion remains the calibration probe routine. "
-            "Tracker observations are simulated. Fault notifications are injected ground truth; "
-            "fault classification and learned probe selection are not implemented yet."
+            f"Gate: Device Contract v{self.workflow.contract.version} · state **{self.workflow.state.value}**. "
+            "Tracker observations are simulated. Fault buttons only change the simulated world; "
+            "the FrameSafe gate diagnoses them from tracker data and robot kinematics. "
+            "Learned probe selection is not implemented yet."
         )
