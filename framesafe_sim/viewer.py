@@ -31,7 +31,7 @@ class MujocoViserScene:
         model: mujoco.MjModel,
         data: mujoco.MjData,
         *,
-        hide_from_geom_name: str | None = None,
+        hidden_geom_names: tuple[str, ...] = (),
     ):
         self.server = server
         self.model = model
@@ -39,21 +39,11 @@ class MujocoViserScene:
         self.handles: dict[int, object] = {}
         self.site_handles: dict[int, object] = {}
         server.scene.set_up_direction("+z")
-        hide_from_id = (
-            mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_GEOM, hide_from_geom_name)
-            if hide_from_geom_name is not None
-            else -1
-        )
-        hidden_geom_ids: set[int] = set()
-        if hide_from_id >= 0:
-            # Room primitives are emitted first and are named. The imported SO-101
-            # mesh geoms that follow are unnamed, so stop there rather than hiding
-            # the robot together with the procedural room.
-            for geom_id in range(hide_from_id, model.ngeom):
-                geom_name = mujoco.mj_id2name(model, mujoco.mjtObj.mjOBJ_GEOM, geom_id)
-                if geom_name is None:
-                    break
-                hidden_geom_ids.add(geom_id)
+        hidden_geom_ids = {
+            geom_id
+            for name in hidden_geom_names
+            if (geom_id := mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_GEOM, name)) >= 0
+        }
 
         for geom_id in range(model.ngeom):
             if geom_id in hidden_geom_ids:
@@ -119,9 +109,16 @@ class MujocoViserScene:
                 continue
             self.handles[geom_id] = handle
 
+        site_labels = {
+            "fixed_reference": "Fixed Reference",
+            "tracked_target": "Tracked Target",
+            "gripperframe": "TM5-700 Tool Frame",
+            "polaris_vega_frame": "NDI Polaris Vega",
+            "moma_base_frame": "OMRON MoMa",
+        }
         for site_id in range(model.nsite):
             site_name = mujoco.mj_id2name(model, mujoco.mjtObj.mjOBJ_SITE, site_id)
-            if site_name not in {"fixed_reference", "tracked_target", "gripperframe"}:
+            if site_name not in site_labels:
                 continue
             self.site_handles[site_id] = server.scene.add_frame(
                 f"/frames/{site_name}",
@@ -132,7 +129,7 @@ class MujocoViserScene:
             )
             server.scene.add_label(
                 f"/frames/{site_name}/label",
-                site_name.replace("_", " ").title(),
+                site_labels[site_name],
                 position=np.asarray(data.site_xpos[site_id]) + np.array((0.0, 0.0, 0.07)),
             )
 
@@ -167,14 +164,14 @@ def run_browser(
     host: str,
     port: int,
     visual_glb: str | None = None,
-    hide_from_geom_name: str | None = None,
+    hidden_geom_names: tuple[str, ...] = (),
 ) -> None:
     server = viser.ViserServer(host=host, port=port, label=title)
     scene = MujocoViserScene(
         server,
         model,
         data,
-        hide_from_geom_name=hide_from_geom_name if visual_glb is not None else None,
+        hidden_geom_names=hidden_geom_names if visual_glb is not None else (),
     )
     if visual_glb is not None:
         with open(visual_glb, "rb") as glb_file:
@@ -186,8 +183,8 @@ def run_browser(
 
     @server.on_client_connect
     def _(client: viser.ClientHandle) -> None:
-        client.camera.position = (1.35, -1.45, 1.05)
-        client.camera.look_at = (-0.25, 0.0, 0.32)
+        client.camera.position = (2.35, -2.75, 1.75)
+        client.camera.look_at = (-0.25, 0.05, 0.62)
         client.camera.up_direction = (0.0, 0.0, 1.0)
 
     server.gui.add_markdown(

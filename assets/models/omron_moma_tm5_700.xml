@@ -1,0 +1,102 @@
+<mujoco model="omron_moma_tm5_700">
+  <compiler angle="radian" autolimits="true"/>
+  <option timestep="0.002" gravity="0 0 -9.81"/>
+
+  <default>
+    <joint damping="2.0" armature="0.08"/>
+    <geom contype="1" conaffinity="1" friction="0.9 0.05 0.01"/>
+    <position kp="180" kv="24"/>
+  </default>
+
+  <asset>
+    <material name="omron_white" rgba="0.91 0.93 0.94 1"/>
+    <material name="omron_black" rgba="0.055 0.065 0.075 1"/>
+    <material name="omron_blue" rgba="0.03 0.32 0.66 1"/>
+    <material name="tm_silver" rgba="0.68 0.72 0.75 1"/>
+    <material name="tm_dark" rgba="0.08 0.09 0.10 1"/>
+  </asset>
+
+  <worldbody>
+    <!-- Dimensionally grounded simulation proxy: LD-60 envelope 699 x 500 x 383 mm. -->
+    <body name="base" pos="0 0 0">
+      <site name="moma_base_frame" type="sphere" pos="0 0 0.43" size="0.012"
+            rgba="0.03 0.32 0.66 1"/>
+      <geom name="ld60_lower" type="box" pos="0 0 0.115" size="0.335 0.235 0.105"
+            material="omron_black" mass="38"/>
+      <geom name="ld60_cover" type="box" pos="0 0 0.255" size="0.3495 0.25 0.128"
+            material="omron_white" mass="24"/>
+      <geom name="ld60_top_plate" type="box" pos="0 0 0.39" size="0.25 0.20 0.018"
+            material="omron_black" mass="8"/>
+      <geom name="ld60_front_laser" type="box" pos="0.337 0 0.16" size="0.018 0.105 0.032"
+            material="omron_blue" contype="0" conaffinity="0"/>
+      <geom name="ld60_left_wheel" type="cylinder" pos="0 0.247 0.105" euler="1.5708 0 0"
+            size="0.088 0.020" material="omron_black"/>
+      <geom name="ld60_right_wheel" type="cylinder" pos="0 -0.247 0.105" euler="1.5708 0 0"
+            size="0.088 0.020" material="omron_black"/>
+
+      <!-- TM5-700: six actuated joints, 700 mm class reach. -->
+      <body name="tm_joint_1" pos="0 0 0.425" gravcomp="1">
+        <joint name="tm_joint_1" axis="0 0 1" range="-4.712 4.712"/>
+        <geom name="tm_base" type="cylinder" pos="0 0 0.07" size="0.090 0.070"
+              material="tm_dark" mass="3.0"/>
+        <geom name="tm_j1_ring" type="cylinder" pos="0 0 0.145" size="0.078 0.035"
+              material="omron_blue" mass="1.0"/>
+
+        <body name="tm_joint_2" pos="0 0 0.18" gravcomp="1">
+          <joint name="tm_joint_2" axis="0 1 0" range="-3.142 3.142"/>
+          <geom name="tm_shoulder" type="cylinder" euler="1.5708 0 0" size="0.085 0.075"
+                material="tm_dark" mass="4.0"/>
+          <geom name="tm_upper_arm" type="box" pos="0 0 0.165" size="0.064 0.058 0.165"
+                material="tm_silver" mass="7.5"/>
+
+          <body name="tm_joint_3" pos="0 0 0.33" gravcomp="1">
+            <joint name="tm_joint_3" axis="0 1 0" range="-2.705 2.705"/>
+            <geom name="tm_elbow" type="cylinder" euler="1.5708 0 0" size="0.078 0.068"
+                  material="omron_blue" mass="2.5"/>
+            <geom name="tm_forearm" type="box" pos="0 0 0.155" size="0.055 0.052 0.155"
+                  material="tm_silver" mass="3.2"/>
+
+            <body name="tm_joint_4" pos="0 0 0.31" gravcomp="1">
+              <joint name="tm_joint_4" axis="0 0 1" range="-3.142 3.142"/>
+              <geom name="tm_wrist_1" type="cylinder" size="0.065 0.060"
+                    material="tm_dark" mass="1.5"/>
+
+              <body name="tm_joint_5" pos="0 0 0.105" gravcomp="1">
+                <joint name="tm_joint_5" axis="0 1 0" range="-3.142 3.142"/>
+                <geom name="tm_wrist_2" type="cylinder" euler="1.5708 0 0" size="0.058 0.055"
+                      material="omron_blue" mass="1.0"/>
+
+                <body name="tm_joint_6" pos="0 0 0.095" gravcomp="1">
+                  <joint name="tm_joint_6" axis="0 0 1" range="-4.712 4.712"/>
+                  <geom name="tm_wrist_3" type="cylinder" size="0.050 0.048"
+                        material="tm_dark" mass="0.8"/>
+                  <geom name="tm_tool_camera" type="box" pos="0 0 0.072" size="0.050 0.035 0.024"
+                        material="omron_black" mass="0.3"/>
+                  <geom name="tm_tool_lens" type="cylinder" pos="0 -0.040 0.072"
+                        euler="1.5708 0 0" size="0.014 0.008" material="omron_blue"
+                        contype="0" conaffinity="0"/>
+                  <site name="gripperframe" type="sphere" pos="0 0 0.125" size="0.012"
+                        rgba="0.1 0.8 1 1"/>
+                </body>
+              </body>
+            </body>
+          </body>
+        </body>
+      </body>
+    </body>
+  </worldbody>
+
+  <actuator>
+    <position name="tm_joint_1_act" joint="tm_joint_1" ctrlrange="-4.712 4.712"/>
+    <position name="tm_joint_2_act" joint="tm_joint_2" ctrlrange="-3.142 3.142"/>
+    <position name="tm_joint_3_act" joint="tm_joint_3" ctrlrange="-2.705 2.705"/>
+    <position name="tm_joint_4_act" joint="tm_joint_4" ctrlrange="-3.142 3.142"/>
+    <position name="tm_joint_5_act" joint="tm_joint_5" ctrlrange="-3.142 3.142"/>
+    <position name="tm_joint_6_act" joint="tm_joint_6" ctrlrange="-4.712 4.712"/>
+  </actuator>
+
+  <keyframe>
+    <key name="commissioning_pose" qpos="0 -0.70 1.25 0 -0.55 0"
+         ctrl="0 -0.70 1.25 0 -0.55 0"/>
+  </keyframe>
+</mujoco>

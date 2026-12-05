@@ -19,7 +19,7 @@ class RoomDefinition:
     reference_site: str
     target_site: str
     robot_mount_position: tuple[float, float, float]
-    floor_geom_name: str
+    visual_hide_geom_names: tuple[str, ...]
 
 
 COMMISSIONING_LAB = RoomDefinition(
@@ -32,7 +32,13 @@ COMMISSIONING_LAB = RoomDefinition(
     reference_site="fixed_reference",
     target_site="tracked_target",
     robot_mount_position=(0.08, 0.0, 0.16),
-    floor_geom_name="lab_floor",
+    visual_hide_geom_names=(
+        "lab_floor",
+        "lab_back_wall",
+        "lab_bench",
+        "lab_robot_mount",
+        "calibration_board",
+    ),
     worldbody_xml=r"""
       <light name="lab_key" pos="0 -1 1.8" dir="0 0.5 -1" diffuse="0.9 0.9 0.9"/>
       <geom name="lab_floor" type="plane" size="2 2 0.05" rgba="0.82 0.84 0.86 1"/>
@@ -62,14 +68,30 @@ COMMISSIONING_LAB = RoomDefinition(
 ORTHOPAEDIC_THEATRE = RoomDefinition(
     name="orthopaedic_theatre",
     title="Orthopaedic Theatre",
-    description="External optical tracker, patient reference, tool target, and movable camera.",
+    description=(
+        "OMRON MoMa with an NDI Polaris Vega optical tracker, patient reference, "
+        "and tracked tool target."
+    ),
     camera_mode="eye_to_hand_with_reference",
     split="train",
     camera_body="tracking_camera",
     reference_site="fixed_reference",
     target_site="tracked_target",
     robot_mount_position=(0.18, 0.0, 0.31),
-    floor_geom_name="or_floor",
+    visual_hide_geom_names=(
+        "or_floor",
+        "or_back_wall",
+        "or_side_wall",
+        "operating_table_base",
+        "operating_table",
+        "or_robot_mount",
+        "patient_phantom",
+        "sterile_drape",
+        "tracker_pole",
+        "tracker_boom",
+        "monitor_cart",
+        "monitor",
+    ),
     worldbody_xml=r"""
       <light name="or_key" pos="-0.3 0 1.8" dir="0 0 -1" diffuse="1 1 1"/>
       <light name="or_fill" pos="0.7 -0.8 1.2" dir="-0.5 0.5 -1" diffuse="0.45 0.55 0.65"/>
@@ -92,17 +114,25 @@ ORTHOPAEDIC_THEATRE = RoomDefinition(
             rgba="0.1 0.9 0.35 1"/>
       <site name="tracked_target" type="sphere" pos="-0.56 0 0.43" size="0.025"
             rgba="0.95 0.15 0.15 1"/>
-      <geom name="tracker_pole" type="cylinder" pos="0.42 -0.54 0.55" size="0.025 0.55"
+      <geom name="tracker_pole" type="cylinder" pos="0.62 -0.72 0.70" size="0.035 0.70"
             rgba="0.28 0.30 0.33 1" contype="0" conaffinity="0"/>
-      <geom name="tracker_boom" type="box" pos="0.16 -0.54 1.07" size="0.28 0.025 0.025"
+      <geom name="tracker_boom" type="box" pos="0.32 -0.72 1.37" size="0.32 0.030 0.030"
             rgba="0.28 0.30 0.33 1" contype="0" conaffinity="0"/>
-      <body name="tracking_camera" pos="-0.10 -0.54 1.03" euler="1.35 0 0.15">
-        <geom name="tracker_camera" type="box" size="0.10 0.035 0.028"
-              rgba="0.06 0.07 0.09 1" contype="0" conaffinity="0"/>
-        <geom name="tracker_left_lens" type="cylinder" pos="-0.052 -0.043 0" euler="1.5708 0 0"
-              size="0.018 0.010" rgba="0.12 0.38 0.78 1" contype="0" conaffinity="0"/>
-        <geom name="tracker_right_lens" type="cylinder" pos="0.052 -0.043 0" euler="1.5708 0 0"
-              size="0.018 0.010" rgba="0.12 0.38 0.78 1" contype="0" conaffinity="0"/>
+      <!-- Polaris Vega dimensional proxy: published envelope 591 x 103 x 106 mm. -->
+      <body name="tracking_camera" pos="0.00 -0.72 1.34" euler="1.30 0 0">
+        <geom name="polaris_vega_body" type="box" size="0.2955 0.0515 0.053"
+              rgba="0.72 0.74 0.76 1" contype="0" conaffinity="0"/>
+        <geom name="polaris_vega_left_cap" type="box" pos="-0.267 0 0" size="0.029 0.054 0.056"
+              rgba="0.055 0.065 0.075 1" contype="0" conaffinity="0"/>
+        <geom name="polaris_vega_right_cap" type="box" pos="0.267 0 0" size="0.029 0.054 0.056"
+              rgba="0.055 0.065 0.075 1" contype="0" conaffinity="0"/>
+        <geom name="tracker_left_lens" type="cylinder" pos="-0.165 -0.058 0" euler="1.5708 0 0"
+              size="0.027 0.009" rgba="0.03 0.08 0.12 1" contype="0" conaffinity="0"/>
+        <geom name="tracker_right_lens" type="cylinder" pos="0.165 -0.058 0" euler="1.5708 0 0"
+              size="0.027 0.009" rgba="0.03 0.08 0.12 1" contype="0" conaffinity="0"/>
+        <geom name="tracker_status" type="box" pos="0 -0.057 -0.034" size="0.038 0.008 0.006"
+              rgba="0.10 0.75 0.28 1" contype="0" conaffinity="0"/>
+        <site name="polaris_vega_frame" type="sphere" size="0.012" rgba="0.1 0.6 1 1"/>
         <camera name="optical_tracking_camera" fovy="48"/>
       </body>
       <geom name="monitor_cart" type="box" pos="0.70 0.55 0.34" size="0.18 0.20 0.34"
@@ -123,7 +153,19 @@ LAPAROSCOPIC_THEATRE = RoomDefinition(
     reference_site="fixed_reference",
     target_site="tracked_target",
     robot_mount_position=(0.18, 0.0, 0.32),
-    floor_geom_name="lap_floor",
+    visual_hide_geom_names=(
+        "lap_floor",
+        "lap_back_wall",
+        "lap_table_base",
+        "lap_table",
+        "lap_robot_mount",
+        "abdomen_phantom",
+        "lap_drape",
+        "trocar_left",
+        "trocar_right",
+        "vision_tower",
+        "vision_monitor",
+    ),
     worldbody_xml=r"""
       <light name="lap_key" pos="-0.25 0 1.7" dir="0 0 -1" diffuse="0.9 0.9 0.95"/>
       <geom name="lap_floor" type="plane" size="2.5 2.5 0.05" rgba="0.76 0.82 0.84 1"/>

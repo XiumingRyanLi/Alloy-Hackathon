@@ -14,10 +14,10 @@ from .rooms import ROOMS
 from .viewer import run_browser
 
 
-DEFAULT_SO101_MODEL = Path(
+DEFAULT_ROBOT_MODEL = Path(
     os.environ.get(
-        "FRAMESAFE_SO101_MODEL",
-        "~/robotics/models/SO-ARM100/Simulation/SO101/so101_new_calib.xml",
+        "FRAMESAFE_ROBOT_MODEL",
+        Path(__file__).resolve().parents[1] / "assets/models/omron_moma_tm5_700.xml",
     )
 ).expanduser()
 DEFAULT_THEATRE_GLB = Path(
@@ -31,8 +31,9 @@ DEFAULT_THEATRE_GLB = Path(
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--room", choices=sorted(ROOMS), default="orthopaedic_theatre")
-    parser.add_argument("--robot-xml", type=Path, default=DEFAULT_SO101_MODEL)
+    parser.add_argument("--robot-xml", type=Path, default=DEFAULT_ROBOT_MODEL)
     parser.add_argument("--robot-root-body", default="base")
+    parser.add_argument("--robot-mount", type=float, nargs=3, metavar=("X", "Y", "Z"))
     parser.add_argument("--visual-glb", type=Path)
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8081)
@@ -45,10 +46,18 @@ def _summary(
     room_name: str,
     robot_xml: Path,
     robot_root_body: str = "base",
+    robot_mount_position: tuple[float, float, float] | None = None,
 ) -> dict[str, object]:
     room = ROOMS[room_name]
-    model = load_model(robot_xml, room, robot_root_body=robot_root_body)
+    model = load_model(
+        robot_xml,
+        room,
+        robot_root_body=robot_root_body,
+        robot_mount_position=robot_mount_position,
+    )
     data = mujoco.MjData(model)
+    if model.nkey:
+        mujoco.mj_resetDataKeyframe(model, data, 0)
     mujoco.mj_forward(model, data)
     return {
         "room": room.name,
@@ -71,10 +80,25 @@ def _summary(
 
 def main() -> int:
     args = _parser().parse_args()
+    robot_mount_position = (
+        tuple(args.robot_mount)
+        if args.robot_mount is not None
+        else (-0.45, -0.90, 0.0)
+        if args.robot_xml.name == "omron_moma_tm5_700.xml"
+        else None
+    )
     if args.all_rooms:
         print(
             json.dumps(
-                [_summary(name, args.robot_xml, args.robot_root_body) for name in ROOMS],
+                [
+                    _summary(
+                        name,
+                        args.robot_xml,
+                        args.robot_root_body,
+                        robot_mount_position,
+                    )
+                    for name in ROOMS
+                ],
                 indent=2,
             )
         )
@@ -92,11 +116,28 @@ def main() -> int:
         visual_glb = visual_glb.expanduser().resolve()
         if not visual_glb.exists():
             raise FileNotFoundError(visual_glb)
-    model = load_model(args.robot_xml, room, robot_root_body=args.robot_root_body)
+    model = load_model(
+        args.robot_xml,
+        room,
+        robot_root_body=args.robot_root_body,
+        robot_mount_position=robot_mount_position,
+    )
     data = mujoco.MjData(model)
+    if model.nkey:
+        mujoco.mj_resetDataKeyframe(model, data, 0)
     mujoco.mj_forward(model, data)
     if args.smoke_test:
-        print(json.dumps(_summary(room.name, args.robot_xml, args.robot_root_body), indent=2))
+        print(
+            json.dumps(
+                _summary(
+                    room.name,
+                    args.robot_xml,
+                    args.robot_root_body,
+                    robot_mount_position,
+                ),
+                indent=2,
+            )
+        )
         return 0
 
     run_browser(
@@ -108,7 +149,7 @@ def main() -> int:
         host=args.host,
         port=args.port,
         visual_glb=str(visual_glb) if visual_glb is not None else None,
-        hide_from_geom_name=room.floor_geom_name,
+        hidden_geom_names=room.visual_hide_geom_names,
     )
     return 0
 

@@ -37,6 +37,7 @@ def load_model(
     room: RoomDefinition,
     *,
     robot_root_body: str = "base",
+    robot_mount_position: tuple[float, float, float] | None = None,
 ) -> mujoco.MjModel:
     """Load a composed room and robot as a MuJoCo model."""
 
@@ -44,5 +45,5 @@ def load_model(
     body_id = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_BODY, robot_root_body)
     if body_id < 0:
         raise ValueError(f"Robot root body {robot_root_body!r} was not found")
-    model.body_pos[body_id] = room.robot_mount_position
+    model.body_pos[body_id] = robot_mount_position or room.robot_mount_position
     return model
