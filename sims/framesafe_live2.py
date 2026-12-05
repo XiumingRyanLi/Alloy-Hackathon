@@ -550,6 +550,7 @@ class Gate:
             rel_exp = inv(REFS["base_ref"]) @ REFS["table_ref"]
             rel_obs = inv(seen["base_ref"]) @ seen["table_ref"]
             dp = np.linalg.norm(rel_exp[:3, 3] - rel_obs[:3, 3])
+            dp = f.get("reference_distance_error_m", dp)
             if dp > 0.003 or rot_angle_deg(rel_exp, rel_obs) > 1.0:
                 self.latched = ("PAUSED", "REFERENCE_INCONSISTENT",
                                 f"references disagree by {dp * 1000:.1f} mm: cannot verify camera, pausing")
@@ -561,7 +562,9 @@ class Gate:
             elif len(seen) < 2:
                 return self._out("PAUSED", ["CALIBRATION_UNVERIFIED"], "only one reference: cannot prove camera pose")
             else:
-                cand = REFS["base_ref"] @ inv(seen["base_ref"])
+                cand = f.get("camera_candidate")
+                if cand is None:
+                    cand = REFS["base_ref"] @ inv(seen["base_ref"])
                 chk = np.linalg.norm((cand @ seen["table_ref"])[:3, 3] - REFS["table_ref"][:3, 3])
                 if chk > 0.003:
                     return self._out("PAUSED", ["CALIBRATION_UNVERIFIED"], "re-solved transform fails check")
@@ -694,6 +697,8 @@ class App:
                 self.d.mocap_pos[self.mid["tracker"]] = ct[:3, 3]
                 yaw = math.degrees(math.atan2(ct[1, 2], ct[0, 2]))  # lenses (+x) face the viewing direction
                 self.d.mocap_quat[self.mid["tracker"]] = mat2quat(rot_z(yaw))
+                if getattr(self.world, "display_full_camera_pose", False):
+                    self.d.mocap_quat[self.mid["tracker"]] = mat2quat(ct[:3, :3])
                 self.d.mocap_pos[self.mid["table_ref"]] = self.world.refs_true["table_ref"][:3, 3]
                 self.d.mocap_pos[self.mid["cmd_fs"]] = g["cmd"] if g["cmd"] is not None else (0, 0, -1)
                 self.d.mocap_pos[self.mid["cmd_naive"]] = np.clip(naive, -3, 3)
@@ -701,7 +706,7 @@ class App:
                     self.ik(self.target + HOVER)
                 mujoco.mj_forward(self.m, self.d)
                 self.m.geom_rgba[self.lamp][:3] = np.array(self.COLORS[g["state"]]) / 255
-                self.r.update_scene(self.d, camera=self.cam)
+                self.r.update_scene(self.d, camera=self.cam, scene_option=getattr(self, "render_option", None))
                 img = Image.fromarray(self.r.render())
                 truth_err = None if g["cmd"] is None else np.linalg.norm(g["cmd"] - truth) * 1000
                 self.status = {"t": round(sim_t, 2), "fault": self.world.fault, "state": g["state"], "codes": g["codes"],

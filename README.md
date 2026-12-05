@@ -83,6 +83,11 @@ modelled. Run tracker tests with `python -m unittest discover -s tests -v`.
 
 ## MuJoCo environment suite
 
+For the medical adaptation of the existing `sims/` MJPEG demo and its fault
+controls, see [the medical theatre launch guide](sims/README.md). Launch from
+the repo root with `python -m sims.framesafe_medical --port 8084` (add
+`--tm-description` for manufacturer TM5-900 meshes).
+
 Three configured theatre demonstrations use standard Menagerie robots, each
 with a RealSense D435i on a three-legged tripod aimed downward at the table:
 
