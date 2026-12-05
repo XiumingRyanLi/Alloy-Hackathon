@@ -7,6 +7,7 @@ import argparse
 import os
 import sys
 import threading
+import time
 import xml.etree.ElementTree as ET
 
 os.environ.setdefault("MUJOCO_GL", "glfw" if sys.platform == "darwin" else "egl")
@@ -15,6 +16,7 @@ import numpy as np
 
 from sims import framesafe_live2 as live
 from framesafe_sim.tracker import PATTERN, MARKER_NAMES, COLOURS, kabsch, visible
+from sims.medical_session import MedicalSession, serve
 
 
 def numbers(values):
@@ -28,6 +30,7 @@ def configure(description=None):
     live.REFS["base_ref"] = live.T(p=(.15, -.35, .88))
     root = ET.fromstring(live.XML)
     world = root.find("worldbody")
+    root.find("visual/global").set("offheight", "1080")
     # All furniture is actual MuJoCo geometry, so it participates in ray occlusion.
     def geom(kind, pos, size, rgba, **kwargs):
         return ET.SubElement(world, "geom", type=kind, pos=pos, size=size, rgba=rgba, **kwargs)
@@ -40,11 +43,11 @@ def configure(description=None):
     for x in (-.14, .14):
         ET.SubElement(tracker, "geom", type="cylinder", size=".025 .008", pos=f"{x} 0 .045", rgba=".4 .08 .09 1")
     eye = np.asarray(live.CAM_EYE)
-    ET.SubElement(world, "geom", type="capsule", fromto=numbers([*eye, eye[0], eye[1], .2]), size=".014", rgba=".35 .43 .46 1")
-    for angle in (0, 2*np.pi/3, 4*np.pi/3):
-        ET.SubElement(world, "geom", type="capsule", fromto=numbers([eye[0], eye[1], .35, eye[0]+.32*np.cos(angle), eye[1]+.32*np.sin(angle), .03]), size=".012", rgba=".35 .43 .46 1")
-    geom("box", "0 1.65 1.4", "2.4 .04 1.4", ".67 .81 .82 1")
-    geom("box", "-1.75 .1 1.4", ".04 1.55 1.4", ".80 .87 .88 1")
+    ET.SubElement(world, "geom", name="tracker_stand", type="capsule", fromto=numbers([*eye, eye[0], eye[1], .2]), size=".014", rgba=".35 .43 .46 1")
+    for i, angle in enumerate((0, 2*np.pi/3, 4*np.pi/3)):
+        ET.SubElement(world, "geom", name=f"tracker_leg_{i}", type="capsule", fromto=numbers([eye[0], eye[1], .35, eye[0]+.32*np.cos(angle), eye[1]+.32*np.sin(angle), .03]), size=".012", rgba=".35 .43 .46 1")
+    geom("box", "0 1.65 1.4", "2.4 .04 1.4", ".67 .81 .82 1", group="1")
+    geom("box", "-1.75 .1 1.4", ".04 1.55 1.4", ".80 .87 .88 1", group="1")
     # Sterile drape and padded operating-table extensions, clear of the probe workspace.
     geom("box", ".72 .0 .767", ".295 .415 .007", ".08 .48 .52 1")
     geom("box", ".72 .66 .74", ".30 .24 .025", ".08 .48 .52 1")
@@ -117,6 +120,11 @@ class MedicalWorld(live.World):
     def bind(self, model, data):
         self.model, self.data = model, data
         self.measurements = {}
+        self.raw_markers = {}
+        self.animate = False
+
+    def needle(self, t):
+        return super().needle(t if self.animate else 0.)
 
     def frame(self, t):
         m, d = self.model, self.data
@@ -144,6 +152,7 @@ class MedicalWorld(live.World):
                              for s, g in zip(sites, geoms)])
             points = (d.site_xpos[sites]-eye) @ self.cam_true[:3, :3]
             points += self.rng.normal(0, .0002, points.shape)
+            self.raw_markers[name] = (mask, points.copy(), d.site_xpos[sites].copy())
             pose, rms = None, None
             if mask.sum() >= 3:
                 pattern = m.site_pos[sites].copy()
@@ -184,19 +193,39 @@ class MedicalApp(live.App):
         self.velocity = np.zeros(self.m.nv)
         self.render_option = mujoco.MjvOption()
         self.render_option.geomgroup[5] = 1
+        self.session = MedicalSession(self)
 
     def ik(self, target, **kwargs):
+        dt = kwargs.pop("dt", 1/self.fps)
         previous = self.d.qpos.copy()
         super().ik(target, **kwargs)
-        desired = np.clip((self.d.qpos-previous)*self.fps, -np.radians(8), np.radians(8))
-        self.velocity += np.clip(desired-self.velocity, -np.radians(15)/self.fps, np.radians(15)/self.fps)
-        self.d.qpos[:] = previous+self.velocity/self.fps
+        desired = np.clip((self.d.qpos-previous)/dt, -np.radians(8), np.radians(8))
+        self.velocity += np.clip(desired-self.velocity, -np.radians(15)*dt, np.radians(15)*dt)
+        self.d.qpos[:] = previous+self.velocity*dt
 
-    def _overlay(self, image):
-        self.status["tracking"] = self.world.measurements
-        if self.status["state"] != "RUN":
-            self.velocity[:] = 0
-        super()._overlay(image)
+    def loop(self):
+        from PIL import Image
+        import io
+        self.r = mujoco.Renderer(self.m, self.wh[1], self.wh[0])
+        previous = time.monotonic()
+        try:
+            while True:
+                start = time.monotonic()
+                elapsed = min(.5, max(1/60, start-previous))
+                previous = start
+                with self.lock:
+                    # Sensor samples remain 60 Hz in simulation time, independent of rendering.
+                    for _ in range(max(1, int(round(elapsed*60)))):
+                        self.session.step(1/60)
+                    self.r.update_scene(self.d, camera=self.cam, scene_option=self.render_option)
+                    self.session.draw_frames(self.r.scene)
+                    image = Image.fromarray(self.r.render())
+                    output = io.BytesIO()
+                    image.save(output, "JPEG", quality=85)
+                    self.jpeg = output.getvalue()
+                time.sleep(max(0., 1/self.fps-(time.monotonic()-start)))
+        finally:
+            self.r.close()
 
 
 def main():
@@ -204,20 +233,14 @@ def main():
     parser.add_argument("--tm-description")
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8084)
-    parser.add_argument("--width", type=int, default=1280)
-    parser.add_argument("--height", type=int, default=720)
+    parser.add_argument("--width", type=int, default=1100)
+    parser.add_argument("--height", type=int, default=760)
     args = parser.parse_args()
     configure(args.tm_description)
-    app = MedicalApp(args.width, args.height, 30)
-    live.PAGE = live.PAGE.replace("<script>", """<p>Medical setup and recovery research demo · simulated instrument and phantom</p>
-<p id="tracking">Waiting for optical tracker…</p><script>
-setInterval(async()=>{const s=await(await fetch('/state')).json();
-document.getElementById('tracking').textContent=Object.entries(s.tracking||{}).map(([n,v])=>
-`${n}: ${v.visible}/4 beads · ${v.tracked ? v.rms_mm.toFixed(2)+' mm RMS' : 'MISSING'}`).join(' | ');},500);
-""")
+    app = MedicalApp(args.width, args.height, 20)
     threading.Thread(target=app.loop, daemon=True).start()
     print(f"Medical theatre: http://{args.host}:{args.port}/", flush=True)
-    live.serve(app, args.host, args.port)
+    serve(app, args.host, args.port)
 
 
 if __name__ == "__main__":

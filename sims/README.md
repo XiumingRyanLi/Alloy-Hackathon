@@ -37,13 +37,33 @@ MuJoCo rays determine visibility, 0.2 mm noise is added to visible coordinates,
 and Kabsch estimates pose and fit RMS. Fewer than three visible beads gives
 no pose. The page and `/state` expose counts and RMS. Occlusion buttons place
 physical blocking geometry. Inter-reference bead distances independently
-check consistency before a joint point fit can relocate the camera. The
-3 mm gate threshold is unchanged. Robot commands use instrument-tip estimates;
-the end-effector cluster is currently telemetry, not a feedback controller.
+check consistency. The 3 mm gate threshold is unchanged.
 
-The gate starts with the existing declared calibration; this demo demonstrates
-runtime validation/recovery, not the active commissioning routine in
-`framesafe_sim`. Joint animation is kinematic IK capped at 8 degrees/second
+The medical dashboard starts with an intentionally wrong transform and holds
+the robot until an explicit **Run calibration probe**. The arm performs 14
+small eased joint motions: ten fit a rigid camera-to-world transform using
+ray-visible end-effector bead positions and forward kinematics; four held-out
+poses measure maximum error before and after. A candidate passes only below
+3 mm. `/evidence` exposes the measured pairs, joints, visibility, fit and
+held-out results. The solver uses measured pairs, not the simulator's camera
+transform. The initial error is an explicit seeded demonstration fault.
+
+- Drag the scene to orbit, Shift/right-drag to pan, scroll to zoom. Keyboard
+  arrows orbit and +/- zoom when the scene is focused. Presets include room,
+  tool close-up, top and tracker views; hide walls for a cutaway view.
+- **Left / right 5 cm** translates the entire tracker and tripod on world X
+  with unchanged orientation, bounded to +/-20 cm. It invalidates approval
+  and requires another explicit probe. Viewing controls do not move devices.
+- Red is the old frame, blue the validated frame and green the known tool
+  frame. Before/After/Overlay toggles make the comparison visible. Numerical
+  before/after scores use the same four held-out poses; live tip error is
+  reported separately using simulator truth as the evaluation oracle.
+- **Run instrument demo** enables following after approval. Fault injection
+  and tracker movement stop the approved flow. **Clear fault** requires a new
+  probe; **Reset wrong-frame challenge** restarts the seeded demonstration.
+
+Viewpoint and session state are shared by clients connected to this process.
+Joint animation is kinematic IK capped at 8 degrees/second
 and 15 degrees/second², not contact-dynamics control. Optical geometry models
 line of sight only (no image processing/FOV model). Furniture is procedural;
 the patient is a synthetic phantom. No AI diagnosis or trained policy is
