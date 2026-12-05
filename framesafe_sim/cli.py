@@ -12,6 +12,7 @@ import mujoco
 from .composer import load_model
 from .rooms import ROOMS
 from .viewer import run_browser
+from .configurations import CONFIGURATIONS, configure_room
 
 
 DEFAULT_MENAGERIE = Path(
@@ -34,7 +35,8 @@ DEFAULT_THEATRE_GLB = Path(
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--room", choices=sorted(ROOMS), default="orthopaedic_theatre")
-    parser.add_argument("--robot-xml", type=Path, default=DEFAULT_ROBOT_MODEL)
+    parser.add_argument("--setup", choices=sorted(CONFIGURATIONS), default="tidybot_corner")
+    parser.add_argument("--robot-xml", type=Path)
     parser.add_argument("--robot-root-body")
     parser.add_argument(
         "--camera-xml", type=Path,
@@ -43,7 +45,7 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--robot-mount", type=float, nargs=3, metavar=("X", "Y", "Z"))
     parser.add_argument("--visual-glb", type=Path)
     parser.add_argument("--host", default="127.0.0.1")
-    parser.add_argument("--port", type=int, default=8081)
+    parser.add_argument("--port", type=int)
     parser.add_argument("--smoke-test", action="store_true")
     parser.add_argument("--all-rooms", action="store_true")
     return parser
@@ -55,8 +57,11 @@ def _summary(
     robot_root_body: str = "base",
     robot_mount_position: tuple[float, float, float] | None = None,
     camera_xml: Path | None = None,
+    setup: str | None = None,
 ) -> dict[str, object]:
     room = ROOMS[room_name]
+    if setup is not None and room.name == "orthopaedic_theatre":
+        room = configure_room(room, CONFIGURATIONS[setup])
     model = load_model(
         robot_xml,
         room,
@@ -89,14 +94,20 @@ def _summary(
 
 def main() -> int:
     args = _parser().parse_args()
+    config = CONFIGURATIONS[args.setup]
+    if args.robot_xml is None:
+        args.robot_xml = Path(os.environ.get("FRAMESAFE_ROBOT_MODEL", DEFAULT_MENAGERIE / config.model))
+    if args.port is None:
+        args.port = config.port
     if args.robot_root_body is None:
-        args.robot_root_body = "base_link" if args.robot_xml.name == "tidybot.xml" else "base"
+        args.robot_root_body = (
+            "base_link" if args.robot_xml.name == "tidybot.xml"
+            else "link0" if args.robot_xml.name == "panda.xml" else "base"
+        )
     robot_mount_position = (
         tuple(args.robot_mount)
         if args.robot_mount is not None
-        else (-0.45, -0.90, 0.0)
-        if args.robot_xml.name in {"omron_moma_tm5_700.xml", "tidybot.xml"}
-        else None
+        else config.mount
     )
     if args.all_rooms:
         print(
@@ -108,6 +119,7 @@ def main() -> int:
                         args.robot_root_body,
                         robot_mount_position,
                         args.camera_xml,
+                        args.setup,
                     )
                     for name in ROOMS
                 ],
@@ -117,6 +129,8 @@ def main() -> int:
         return 0
 
     room = ROOMS[args.room]
+    if room.name == "orthopaedic_theatre":
+        room = configure_room(room, config)
     visual_glb = args.visual_glb
     if (
         visual_glb is None
@@ -148,6 +162,7 @@ def main() -> int:
                     args.robot_root_body,
                     robot_mount_position,
                     args.camera_xml,
+                    args.setup,
                 ),
                 indent=2,
             )
@@ -164,6 +179,8 @@ def main() -> int:
         port=args.port,
         visual_glb=str(visual_glb) if visual_glb is not None else None,
         hidden_geom_names=room.visual_hide_geom_names,
+        robot_label={"tidybot.xml": "Stanford TidyBot", "panda.xml": "Franka Panda",
+                     "ur5e.xml": "Universal Robots UR5e"}.get(args.robot_xml.name, "Robot"),
     )
     return 0
 

@@ -71,6 +71,17 @@ def compose_xml(robot_xml: Path, room: RoomDefinition, camera_xml: Path | None =
         ET.SubElement(wrist, "site", name="gripperframe", pos="0 0 -0.181525", size="0.01")
         base = root.find(".//body[@name='base_link']")
         ET.SubElement(base, "site", name="robot_base_frame", pos="0 0 0.35", size="0.01")
+    elif root.get("model") == "panda":
+        ET.SubElement(root.find(".//body[@name='hand']"), "site",
+                      name="gripperframe", pos="0 0 0.10", size="0.01")
+        ET.SubElement(root.find(".//body[@name='link0']"), "site",
+                      name="robot_base_frame", size="0.01")
+    elif root.get("model") == "ur5e":
+        attachment = root.find(".//site[@name='attachment_site']")
+        ET.SubElement(root.find(".//body[@name='wrist_3_link']"), "site",
+                      name="gripperframe", pos=attachment.get("pos"), size="0.01")
+        ET.SubElement(root.find(".//body[@name='base']"), "site",
+                      name="robot_base_frame", size="0.01")
     return ET.tostring(root, encoding="unicode")
 
 

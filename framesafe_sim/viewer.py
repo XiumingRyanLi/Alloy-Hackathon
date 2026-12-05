@@ -65,6 +65,7 @@ class MujocoViserScene:
         data: mujoco.MjData,
         *,
         hidden_geom_names: tuple[str, ...] = (),
+        robot_label: str = "Robot",
     ):
         self.server = server
         self.model = model
@@ -148,7 +149,7 @@ class MujocoViserScene:
             "tracked_target": "Tracked Target",
             "gripperframe": "Tool Frame",
             "tracking_camera_frame": "RealSense D435i",
-            "robot_base_frame": "Stanford TidyBot",
+            "robot_base_frame": robot_label,
             "polaris_vega_frame": "NDI Polaris Vega",
             "moma_base_frame": "OMRON MoMa",
         }
@@ -201,6 +202,7 @@ def run_browser(
     port: int,
     visual_glb: str | None = None,
     hidden_geom_names: tuple[str, ...] = (),
+    robot_label: str = "Robot",
 ) -> None:
     server = viser.ViserServer(host=host, port=port, label=title)
     scene = MujocoViserScene(
@@ -208,6 +210,7 @@ def run_browser(
         model,
         data,
         hidden_geom_names=hidden_geom_names if visual_glb is not None else (),
+        robot_label=robot_label,
     )
     if visual_glb is not None:
         with open(visual_glb, "rb") as glb_file:
@@ -224,7 +227,10 @@ def run_browser(
         client.camera.up_direction = (0.0, 0.0, 1.0)
 
     server.gui.add_markdown(
-        f"### {title}\n\n{description}\n\nSimulation only."
+        f"### {title}\n\n{description}\n\n"
+        "[TidyBot](http://127.0.0.1:8081) · "
+        "[Panda](http://127.0.0.1:8082) · "
+        "[UR5e](http://127.0.0.1:8083)\n\nSimulation only."
     )
 
     demo = None

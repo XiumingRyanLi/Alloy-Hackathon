@@ -51,6 +51,33 @@ uses measured probe pairs; simulator camera truth only generates observations.
 
 ## MuJoCo environment suite
 
+Three configured theatre demonstrations use standard Menagerie robots, each
+with a RealSense D435i on a three-legged tripod aimed downward at the table:
+
+| Setup | Robot | Camera placement | Local URL |
+| --- | --- | --- | --- |
+| `tidybot_corner` | Stanford TidyBot | Near-left corner, 1.65 m high | http://127.0.0.1:8081 |
+| `panda_corner` | Franka Emika Panda on a pedestal | Opposite corner, 1.55 m high | http://127.0.0.1:8082 |
+| `ur5e_high` | Universal Robots UR5e on a pedestal | Rear corner, 1.90 m high | http://127.0.0.1:8083 |
+
+Each page links to the other two configurations. Launch all three together
+(Ctrl-C stops all three child processes):
+
+```bash
+python -m framesafe_sim.suite
+```
+
+Or launch one with `python -m framesafe_sim.cli --setup panda_corner`.
+The camera mount aligns the D435i mesh's forward lens axis (+Z) toward the
+workspace. The corresponding MuJoCo camera uses its -Z viewing convention.
+The calibration panel uses the same camera coordinate frame.
+
+From the Mac, forward all three loopback-only services:
+
+```bash
+ssh -N -L 8081:127.0.0.1:8081 -L 8082:127.0.0.1:8082 -L 8083:127.0.0.1:8083 robotics
+```
+
 The initial environment package contains three calibration topologies:
 
 - `commissioning_lab`: fixed external camera, training split;
@@ -85,7 +112,7 @@ pinned to `526cc497b73413ecd990200b926be9357c6e6b26`:
 
 ```bash
 git clone --filter=blob:none --sparse https://github.com/google-deepmind/mujoco_menagerie.git ~/robotics/models/mujoco_menagerie
-git -C ~/robotics/models/mujoco_menagerie sparse-checkout set stanford_tidybot realsense_d435i
+git -C ~/robotics/models/mujoco_menagerie sparse-checkout set stanford_tidybot realsense_d435i franka_emika_panda universal_robots_ur5e
 git -C ~/robotics/models/mujoco_menagerie checkout 526cc497b73413ecd990200b926be9357c6e6b26
 ```
 

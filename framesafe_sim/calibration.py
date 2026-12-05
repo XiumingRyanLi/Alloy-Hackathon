@@ -48,7 +48,11 @@ class CalibrationDemo:
             and (mujoco.mj_id2name(model, mujoco.mjtObj.mjOBJ_ACTUATOR, i) or "")[6:].isdigit()
         ]
         if not self.arm_actuators:
-            self.arm_actuators = list(range(model.nu))
+            self.arm_actuators = [
+                i for i in range(model.nu)
+                if model.actuator_trntype[i] == mujoco.mjtTrn.mjTRN_JOINT
+                and model.jnt_type[model.actuator_trnid[i, 0]] == mujoco.mjtJoint.mjJNT_HINGE
+            ]
         self.scale = 1.0
         self.visible = True
         self.blocked = False
