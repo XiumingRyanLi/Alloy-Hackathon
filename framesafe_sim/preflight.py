@@ -19,6 +19,7 @@ import mujoco
 from framesafe.contract import DEFAULT_CONTRACT_PATH, load_contract
 from framesafe.evidence import RunRecorder
 from framesafe.mcap_export import export_run
+from framesafe.report import write_report
 from framesafe.state import State
 
 from .calibration import CalibrationDemo
@@ -101,7 +102,9 @@ def run_preflight(setup: str, fault: str, seconds: float, out: Path,
     record["calibration_status"] = demo.status
     path = recorder.save(out)
     record["path"] = str(path)
-    record["alloy_folder"] = str(export_run(record, out.parent / "alloy"))
+    folder = export_run(record, out.parent / "alloy")
+    record["alloy_folder"] = str(folder)
+    record["report"] = write_report(folder)
     return record
 
 
@@ -121,6 +124,8 @@ def main(argv=None) -> int:
     print(f"{args.setup} {args.fault} → {m['final_state']}/{m['final_diagnosis']} · "
           f"fault→diagnosis {'-' if diag is None else f'{diag:.2f}s'} · "
           f"unsafe commands {m['unsafe_commands']} · {record['path']}")
+    report = record["report"]
+    print(f"report ({report['source']}, validated={report['validated']}): {report['summary']}")
     if args.upload:
         from framesafe.alloy_upload import upload_run
         uploaded = upload_run(Path(record["alloy_folder"]))

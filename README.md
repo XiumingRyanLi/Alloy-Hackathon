@@ -111,6 +111,38 @@ Predeclared expectations, written before the first run:
 
 Measured results: not yet run.
 
+### Evidence to Alloy and the operator report
+
+Each preflight run also writes `recordings/alloy/<setup>-<fault>-<id>/`:
+
+- `framesafe_run.mcap` — JSON-encoded topics: `/framesafe/gate` (state, diagnosis
+  and every check's value/limit per tick), `/framesafe/tracker/{tool,target,base_reference}`,
+  `/framesafe/robot/tool_fk`, `/framesafe/events` (fault injection and state changes)
+  and `/framesafe/calibration`;
+- `metadata.json` — flat run metadata Alloy attaches to the recording (setup,
+  injected-fault label, contract version, final state/diagnosis, timings);
+- `run_record.json` — the full evidence record;
+- `report.json` — the operator report (a readable copy is written beside the folder as `.md`).
+
+The report is written by OpenAI from the gate's evidence only: it never sees the
+injected-fault label, must repeat the gate's diagnosis, may cite only checks in the
+evidence and may recommend only the contract's recovery actions; otherwise it is
+marked `validated: false`. Set `OPENAI_API_KEY` (and optionally `OPENAI_MODEL`,
+default `gpt-5-mini`). Without a key a deterministic template report is written and
+labelled `source: template`.
+
+Upload to Alloy Storage with an API key from **Storage → Data → API keys**
+(never commit it):
+
+```bash
+export ALLOY_API_KEY=...   ALLOY_DATA_URL=...
+python -m framesafe_sim.preflight --fault camera --upload
+python -m framesafe.alloy_upload recordings/alloy/<run folder>   # or upload later
+```
+
+Runs land under `uploads/sdk-uploads/framesafe/runs/` and become queryable once
+Storage shows them as **Ingested**.
+
 ## MuJoCo environment suite
 
 Three configured theatre demonstrations use standard Menagerie robots, each
