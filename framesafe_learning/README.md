@@ -9,6 +9,62 @@ the policy, approve a calibration.
 
 This implements active experiment selection, not a universal calibration model.
 
+## Event-gated adaptation branch
+
+`framesafe_learning.event_gate` wraps the frozen policy in deterministic event
+and exclusion-zone gates. Normal operation makes no remote request. A camera
+transform residual can enter recalibration only when the robot base is verified,
+the simulated calibration zone is confirmed and the simulated patient zone is
+clear. Reference movement, robot-base movement, stale tracking and occlusion
+remain paused or require review. The geometric held-out validator still owns
+approval.
+
+Run the frozen-versus-warm-start experiment locally:
+
+```bash
+uv run --extra learning python -m framesafe_learning.gated_adaptation \
+  --checkpoint policies/calibration-ppo-v2/policy.zip \
+  --steps 4096 --episodes 120 --device cpu
+```
+
+Run the bounded CUDA version in Antioch:
+
+```bash
+antioch scenario collect gated_adaptation_learning
+antioch scenario run gated_adaptation_learning --set steps=16384 \
+  --set episodes=120 --no-stream --detach --timeout 15m --queue-timeout 10m
+```
+
+Unresolved failures produce an evidence bundle with an empty `mission_ids`
+field. Upload that evidence through Alloy, populate the actual returned mission
+IDs, then pass the retrieved context to the optional OpenAI supervisor:
+
+```bash
+uv run --extra supervisor python -m framesafe_learning.supervisor \
+  --alloy-context /path/to/retrieved-alloy-context.json \
+  --output recordings/openai-supervisor.json
+```
+
+The supervisor can return only `recalibrate`, `run_fixed_fallback`,
+`launch_warm_start_training`, `human_review`, or `remain_paused`. API errors,
+refusals, missing provenance and incomplete responses fail closed to
+`remain_paused`. It cannot return motion commands or approve calibration.
+
+Actual GPU result on 5 December 2026: Antioch run
+[`c88d8f8278d146fca43d84e9ac143335`](https://console.antioch.com/scenarios/c88d8f8278d146fca43d84e9ac143335?org_id=org_HnzN6KJUhcYpReO2)
+completed 16,384 CUDA fine-tuning steps on an NVIDIA RTX PRO 6000 Blackwell.
+The gate routed all 120 primary events and 10 supplementary exclusion-zone
+cases correctly, with zero unsafe resumes, zero calibration attempts in the
+simulated occupied patient zone and zero oracle false passes. Both the frozen
+and adapted PPO recovered 10/20 camera events; fixed and information-gain
+controls recovered 13/20. The candidate was not promoted.
+The JSON, metadata and per-episode MCAP were uploaded to actual Alloy storage
+as `gated-adaptation-8fc0af1d82e9`; the result JSON was downloaded again and
+SHA-256 verified before being referenced as supervisor context. A live
+structured `gpt-6-luna` supervisor call took 6.94 seconds and selected the
+bounded fixed fallback with 0.88 confidence. This measured latency keeps the
+remote call in the paused/offline recovery path, never the normal control loop.
+
 ## Actual experiment, 5 December 2026
 
 - GPU run: [Antioch 3c678a8cf7d14cf8909e9b229fe8d71c](https://console.antioch.com/scenarios/3c678a8cf7d14cf8909e9b229fe8d71c?org_id=org_HnzN6KJUhcYpReO2).

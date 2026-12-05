@@ -19,3 +19,5 @@ services:
         target: /workspace/project/cloud_scenarios
       - source: experiments
         target: /workspace/project/experiments
+      - source: policies/calibration-ppo-v2
+        target: /workspace/project/policies/calibration-ppo-v2

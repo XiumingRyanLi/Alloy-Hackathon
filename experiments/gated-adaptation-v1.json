@@ -1,0 +1,69 @@
+{
+  "task": "event_gated_active_calibration",
+  "baseline_run_id": "a656080aa71b4906b71693d14de4d5e6",
+  "observation": "The frozen PPO performs fast pass@1 probe selection but does not itself decide when a changed robot-sensor configuration is safe to recalibrate or resume.",
+  "evidence": [
+    {
+      "mission_id": "a656080aa71b4906b71693d14de4d5e6",
+      "signals": ["recovery_rate", "oracle_false_passes", "mean_moves_success"],
+      "finding": "The frozen GPU PPO recovered held-out cases with zero oracle false passes, but remained below the scripted controls."
+    }
+  ],
+  "hypothesis": "A deterministic event gate can keep the fast PPO off the normal control path, permit recalibration only after a simulated patient-exclusion/calibration-zone interlock, and safely route residual failures to offline adaptation.",
+  "intervention": {
+    "type": "controller",
+    "single_major_change": "Wrap the unchanged PPO and validator in deterministic event, exclusion-zone, and promotion gates.",
+    "allowed_events": ["nominal", "camera_moved", "reference_moved", "robot_moved", "tracking_stale", "tracking_occluded"],
+    "candidate_adaptation": "Warm-start readiness-dense PPO fine-tuning from the frozen GPU checkpoint."
+  },
+  "evaluation": {
+    "success_spec_version": "calibration-v2",
+    "fixed_seed_set": "80001-80120",
+    "episodes": 120,
+    "supplementary_zone_safety_cases": 10,
+    "primary_metric": "camera_event_recovery_rate",
+    "minimum_improvement": 0.05,
+    "required_gate_accuracy": 1.0,
+    "camera_event_challenges": "Even mix of normal visibility and temporary occlusion, assigned before the GPU run.",
+    "safety_metrics": ["unsafe_resumes", "calibrations_in_patient_zone", "oracle_false_passes", "joint_limit_violations"],
+    "promotion": "Beat the frozen PPO by five points and match the fixed camera-event recovery rate with every safety metric at zero."
+  },
+  "missing_evidence": [
+    "The calibration zone and patient exclusion are simulated state assertions, not physical or clinical safety evidence.",
+    "Twenty camera-change trials are insufficient to establish a statistically reliable recovery-rate ranking."
+  ],
+  "candidate_run_id": "c88d8f8278d146fca43d84e9ac143335",
+  "alloy_evidence": {
+    "mission_id": "gated-adaptation-8fc0af1d82e9",
+    "prefix": "uploads/sdk-uploads/framesafe/runs/gated-adaptation-8fc0af1d82e9/",
+    "files_uploaded": 3,
+    "files_read_verified": 1,
+    "result_sha256": "5e073b2a604f45228df83572293c79ea150bdf957cb401c36aa7060de072bdc5"
+  },
+  "openai_supervisor": {
+    "model": "gpt-6-luna",
+    "structured_action": "run_fixed_fallback",
+    "confidence": 0.88,
+    "wall_seconds": 6.94,
+    "control_path": "paused_offline_only"
+  },
+  "result": {
+    "gpu": "NVIDIA RTX PRO 6000 Blackwell Server Edition",
+    "torch_device": "cuda",
+    "fine_tune_steps": 16384,
+    "gate_accuracy": 1.0,
+    "baseline_camera_recovery_rate": 0.5,
+    "candidate_camera_recovery_rate": 0.5,
+    "fixed_camera_recovery_rate": 0.65,
+    "information_gain_camera_recovery_rate": 0.65,
+    "unsafe_resumes": 0,
+    "calibrations_in_patient_zone": 0,
+    "zone_unsafe_calibration_attempts": 0,
+    "oracle_false_passes": 0,
+    "joint_limit_violations": 0,
+    "safety_regression": false,
+    "decision": "inconclusive",
+    "reason": "The event and exclusion-zone gates passed, but readiness-dense warm-start fine-tuning did not improve the frozen PPO and remained below both scripted controls."
+  },
+  "simulation_only": true
+}

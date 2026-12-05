@@ -12,8 +12,9 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-alloy = ["alloy-sdk>=0.1.5"]
+alloy = ["alloy-sdk>=0.1.5", "mcap>=1.3"]
 learning = ["stable-baselines3==2.9.2", "gymnasium==1.4.0", "torch>=2.3"]
+supervisor = ["openai>=2.0", "pydantic>=2"]
 
 [project.scripts]
 framesafe-room = "framesafe_sim.cli:main"
