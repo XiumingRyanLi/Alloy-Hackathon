@@ -1,0 +1,25 @@
+# Copy to antioch.yaml (git-ignored) and give it a unique id:
+#   python -c "import uuid,re,pathlib;t=pathlib.Path('antioch.example.yaml').read_text();pathlib.Path('antioch.yaml').write_text(t.replace('framesafe-REPLACE','framesafe-'+uuid.uuid4().hex))"
+schema_version: 6
+id: framesafe-REPLACE
+name: FrameSafe probe learning
+organization_id: org_HnzN6KJUhcYpReO2
+scenario_paths: [cloud_scenarios]
+services:
+  sim:
+    build:
+      context: .
+      dockerfile: Dockerfile.antioch
+    resources:
+      gpu: rtx-pro-6000
+    sync:
+      - {source: cloud_scenarios, target: /workspace/project/cloud_scenarios}
+      - {source: framesafe, target: /workspace/project/framesafe}
+      - {source: framesafe_sim, target: /workspace/project/framesafe_sim}
+      - {source: framesafe_learn, target: /workspace/project/framesafe_learn}
+      - {source: contracts, target: /workspace/project/contracts}
+suites:
+  learning:
+    description: Train the probe policy and benchmark it on held-out robots
+    select:
+      - tags: [rl]

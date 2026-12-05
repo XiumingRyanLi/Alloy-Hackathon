@@ -1,27 +1,125 @@
 # FrameSafe
 
-FrameSafe is an AI-assisted, simulation-tested commissioning, calibration, and
-recovery tool for robot-sensor integrations.
+**Plug a camera into any robot and FrameSafe works out how they relate. It does this safely, from evidence, and in about half the moves.**
 
-It covers configuration as well as monitoring: declare the device contract,
-map frames, record calibration evidence, validate the integration in simulation,
-and approve a versioned configuration before simulated motion is enabled.
+When you put a new sensor on a robot, nobody proves that the robot reads its data correctly. A tracker can stay connected and stream data that looks plausible while it uses the wrong units, the wrong frame or a camera that was bumped. Today an integration engineer finds out by hand. FrameSafe turns that work into a tested, recorded and approved configuration before the robot is allowed to act on the data.
 
-In active calibration mode, the simulated robot performs informative probe
-motions, observes the sensor response, identifies units/axes/timing, solves the
-robot-to-camera transform geometrically, and verifies it on held-out motions.
+> **Simulation only.** No physical robot, tracker or medical device is controlled. Every result below comes from MuJoCo, run locally or inside Antioch's cloud.
 
-It tests whether units, coordinate frames, timing, calibration, and failure
-behaviour still mean what the robot expects. The main hackathon demonstration
-uses the standard MuJoCo Menagerie Stanford TidyBot and RealSense D435i models.
-The earlier SO-101 model remains usable
-through `--robot-xml`; no physical robot or medical device is controlled.
+## How everything works
 
-Read [PROJECT_CONTEXT.md](PROJECT_CONTEXT.md) before implementation.
+```mermaid
+flowchart LR
+    subgraph Sim["Simulated installation (MuJoCo)"]
+        R["Any arm<br/>procedural 4–7 joint arms or<br/>TidyBot / Panda / UR5e"]
+        C["External tracker<br/>random pose, m or mm,<br/>noise, occluders, FOV"]
+    end
+    P["Learned probe policy<br/>(framesafe_learn)<br/>chooses the next move<br/>or asks to validate"]
+    G["Deterministic authority<br/>fit_transform + 4 held-out poses<br/>&lt; 3 mm, ≥ 3 tracked poses"]
+    W["FrameSafe gate + state machine<br/>(framesafe)<br/>UNCONFIGURED → TESTING → APPROVED → ACTIVE"]
+    A[("Alloy Storage<br/>MCAP + metadata")]
+    AN["Antioch cloud<br/>same code as a scenario<br/>on RTX PRO 6000"]
 
-## Status
+    R -- "FK of the tool beads" --> P
+    C -- "observed bead points" --> P
+    P -- "probe: ±X ±Y ±Z (task space, IK)" --> R
+    P -- "validate" --> G
+    G -- "accept / reject + evidence" --> W
+    W -- "run record" --> A
+    AN -- "train + benchmark" --> A
+```
 
-Hackathon implementation in progress.
+1. **Declare.** A Device Contract (`contracts/polaris_style_tracker.json`) states units, frames, rates and limits.
+2. **Probe.** The arm makes small task-space moves (±X, ±Y, ±Z, solved with damped least squares IK, so the same 6 moves work on any arm). After each move FrameSafe records which tool beads the tracker saw and where the robot's own kinematics say they are.
+3. **Learn what to do next.** A policy trained with reinforcement learning picks the next probe, or decides there is enough evidence to validate. It uses only robot-agnostic features: the predicted gain in pose coverage for each move, how often that move lost sight of the beads, how much of the move IK achieved, and how many moves it has spent. **It never sees simulator truth.**
+4. **Decide, deterministically.** Learning chooses experiments; it never approves a calibration. The team's solver (`fit_transform`) fits rotation, translation and **unit scale**. Acceptance needs at least 3 tracked poses and agreement within **3 mm** on 4 held-out poses, which the environment draws and the policy never chooses.
+5. **Gate and record.** The FrameSafe gate (`framesafe/`) moves through `UNCONFIGURED → TESTING → APPROVED → ACTIVE`. It pauses on stale data, occlusion and unit or frame errors, and asks for revalidation when the camera moves. Every run becomes MCAP plus metadata.
+6. **Store and compare in Alloy.** `framesafe.alloy_upload` sends each run folder to Alloy Storage, so runs can be inspected and compared side by side.
+7. **Scale in Antioch.** `cloud_scenarios/probe_learning.py` runs the same training and benchmark as an Antioch scenario. `framesafe_learn.from_antioch` pulls its artifacts and pushes them to Alloy.
+
+## Results: learned active calibration
+
+Training covered procedural 4-, 6- and 7-joint arms. Evaluation used robots the policy **never trained on**: three new 5-joint arms plus the team's TidyBot, Panda and UR5e theatre scenes. Each robot ran 40 episodes with a new random camera pose, unit (m or mm), noise level and occluders. All policies saw the same seeds.
+
+| Policy | Accepted | Moves per success | vs fixed | Oracle false passes |
+| --- | --- | --- | --- | --- |
+| **Learned (RL)** | 84% | **6.2** | **−53%** | 0 |
+| Fixed ±X ±Y ±Z sweep | 85% | 13.1 | — | 0 |
+| Information-gain heuristic | 84% | 12.0 | −8% | 0 |
+| Random sweep (previous routine) | 85% | 14.1 | +8% | 0 |
+
+Per robot, the learned policy matched the fixed sweep's acceptance within one episode in 40 on every robot except one held-out 5-joint arm (72% vs 78%). Moves per success were 6.0–6.8 for learned against about 13 for fixed. *Moves* count probes plus the 4 held-out poses. The remaining failures (about 15%) are camera placements that cannot see the tool at all; no policy can recover those.
+
+An *oracle false pass* means the gate accepted a transform that simulator truth says is more than 6 mm wrong somewhere in a 20 cm cube around the workspace. Truth is used **only for this scoring**.
+
+The promotion rule and expectations were committed **before** the full run (`docs/LEARNING_EXPECTATIONS.md`): acceptance within 2.5 points of fixed, at least 15% fewer moves, zero oracle false passes. The learned policy met all three.
+
+### What we found (including what went wrong)
+
+- **The RL found a loophole.** In an early run the policy validated after a single probe. It passed the 3 mm held-out check by luck while really being 6.7 mm off: one oracle false pass. Part of the cause was our own bug: generated arms read joint limits in degrees, so probes barely moved. We fixed the bug and added a deterministic evidence rule (at least 3 tracked poses). We did not fix this by retraining the policy. After the fix, 1,659 accepted calibrations had a worst true error of 1.7 mm.
+- **Most of the saving comes from knowing when to stop.** Two or three good probes plus the held-out check are usually enough. The fixed sweep always spends 9. The learned weights favour untried directions and validate once coverage and pose count are sufficient.
+- **The hand-written information-gain heuristic did not beat the fixed sweep on acceptance.** Chasing coverage alone drives the beads out of view.
+- **An earlier PPO attempt** on Antioch (run `3c678a8c…`) recovered 65% of episodes against the baseline's 81% and was rejected by its own promotion rule. This version replaces it.
+
+### Run it
+
+```bash
+uv sync
+# Menagerie models for TidyBot / Panda / UR5e (see "Standard robot and camera models" below)
+export FRAMESAFE_MENAGERIE=~/robotics/models/mujoco_menagerie
+
+python -m framesafe_learn.train --menagerie                  # train + benchmark, about 3 min on a laptop CPU
+python -m unittest discover -s tests                         # 78 tests
+
+# Alloy: store and compare runs
+export ALLOY_API_KEY=...  ALLOY_DATA_URL=https://data.usealloy.ai/   # never commit these
+python -m framesafe_learn.train --menagerie --upload
+
+# Antioch: same code on cloud GPUs
+python -c "import uuid,pathlib;t=pathlib.Path('antioch.example.yaml').read_text();pathlib.Path('antioch.yaml').write_text(t.replace('framesafe-REPLACE','framesafe-'+uuid.uuid4().hex))"
+antioch scenario run framesafe_probe_learning --no-stream
+python -m framesafe_learn.from_antioch <RUN_ID>              # download artifacts → Alloy
+```
+
+Each run writes `recordings/learning/<run>/`:
+
+| File | Contents |
+| --- | --- |
+| `probe_learning.mcap` | `/framesafe/learn/training` (each CEM iteration), `/framesafe/learn/episode` (each evaluation episode), `/framesafe/learn/probe` (each decision) |
+| `metadata.json` | flat key/values Alloy attaches to the recording (acceptance, moves, promotion) |
+| `result.json` | policy weights, per-robot comparison, promotion checks |
+| `episodes.json`, `training.json` | every episode and every training iteration |
+
+### Honest limits
+
+- **The algorithm is small on purpose.** It's a 10-weight linear policy trained with the cross-entropy method (episodic, gradient-free RL). It trains in about 3 minutes on a laptop CPU, so the whole loop fits in a hackathon day.
+- **"Any robot, any camera" means** serial arms whose joints we can command, plus an external (eye-to-hand) tracker anywhere in a randomised shell around the workspace. Eye-in-hand cameras, mobile bases, RGB/depth perception and marker detection are not covered. The tracker is simulated bead positions with ray occlusion and a field of view.
+- **Calibration here is position-only, from the tool beads.** It estimates rotation, translation and unit scale. Timing and latency are checked by the gate, not learned.
+- **Evaluation reused seeds** that a smaller smoke run had already seen, so treat it as a regression check, not a blind test.
+
+## How the code is laid out
+
+| Path | Role |
+| --- | --- |
+| `framesafe/` | Device Contract, deterministic gate, state machine, evidence record, MCAP export, Alloy upload, OpenAI operator report |
+| `framesafe_sim/` | MuJoCo theatre scenes with Menagerie robots, simulated optical tracker, interactive "Break My Calibration" demo, headless preflight |
+| `framesafe_learn/` | Learned active calibration: robots, environment, policies, training/benchmark, Alloy export, Antioch → Alloy |
+| `cloud_scenarios/` | Antioch scenario wrapping `framesafe_learn` |
+| `Dockerfile.antioch`, `antioch.example.yaml` | Antioch engine image plus MuJoCo, and the project config |
+| `sims/` | Live MuJoCo demos (mine, clinic, medical theatre) |
+| `tests/` | Unit tests for the gate, tracker, exporters and probe learning |
+
+## AI tools used
+
+- Claude Code (Claude Opus 5.5): `framesafe_learn`, the Antioch scenario and this overview.
+- OpenAI API: the FrameSafe operator report (see below).
+- *Teammates: add the other tools you used, as the rules require.*
+
+ Every number in this README comes from code in this repository, run on the day.
+
+---
+
+# Reference
 
 ## Break My Calibration
 
@@ -51,9 +149,9 @@ raw observation pairs, transform, fit/validation counts, and held-out error.
 
 This slice uses a synthetic optical tracker at 60 Hz with 0.2 mm Gaussian
 noise per coordinate and a fixed seeded probe sequence. Fault notifications are provided by
-the fault injector. Automatic fault diagnosis, full orientation/hand-eye
-calibration, learned probe selection, Alloy uploads, Antioch evaluation and
-OpenAI commentary are not connected to this demo yet. The fitted transform
+the fault injector. Automatic fault diagnosis and full orientation/hand-eye calibration are not
+connected to this interactive demo. Learned probe selection runs in
+`framesafe_learn` (above), not in this panel. The fitted transform
 uses measured probe pairs; simulator camera truth only generates observations.
 
 The end effector, target and base reference each carry four 9 mm-radius beads

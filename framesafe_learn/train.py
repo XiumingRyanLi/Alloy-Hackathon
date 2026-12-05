@@ -137,10 +137,9 @@ def run(out_root: Path, iterations=20, eval_episodes=40, menagerie=False, log=pr
     folder.mkdir(parents=True, exist_ok=True)
     (folder / "result.json").write_text(json.dumps(result, indent=2))
     (folder / "training.json").write_text(json.dumps(history, indent=2))
-    with open(folder / "episodes.jsonl", "w") as f:
-        for name, rs in rows.items():
-            for r in rs:
-                f.write(json.dumps(dict(policy=name, **r)) + "\n")
+    # Alloy Storage accepts .mcap plus .json/.yaml sidecars, so episodes are one JSON array.
+    (folder / "episodes.json").write_text(json.dumps(
+        [dict(policy=name, **r) for name, rs in rows.items() for r in rs]))
     from .export import export_alloy
     export_alloy(folder, result, history, rows)
     return folder, result

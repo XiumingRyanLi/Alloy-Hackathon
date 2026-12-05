@@ -1,0 +1,5 @@
+# Antioch engine image (Isaac Sim 6.0.1) plus the CPU-only MuJoCo stack FrameSafe uses.
+FROM antioch-engine/isaac-sim-6.0.1:0.5.748
+RUN python -m pip install --no-cache-dir "mujoco>=3.3" "scipy>=1.11" "mcap>=1.2"
+ENV ANTIOCH_PROJECT_DIR=/workspace/project
+WORKDIR /workspace/project
