@@ -16,11 +16,13 @@ from .environment import CalibrationEnv, heuristic_action, ACTION_NAMES
 FIXED = (0, 3, 1, 4, 2, 5, 0, 1, 2, 6)
 
 
-def evaluate(policy, robots, episodes=40, seed_start=10001, menagerie=None, fault_mode="mixed", adapter_specs=None):
+def evaluate(policy, robots, episodes=40, seed_start=10001, menagerie=None, fault_mode="mixed",
+             adapter_specs=None, reward_profile="baseline"):
     rows = []
     for robot in robots:
         env = CalibrationEnv(robots=[robot], menagerie=menagerie, robot_seed=101,
-                             fault_mode=fault_mode, adapter_specs=adapter_specs)
+                             fault_mode=fault_mode, adapter_specs=adapter_specs,
+                             reward_profile=reward_profile)
         for seed in range(seed_start, seed_start+episodes):
             obs, _ = env.reset(seed=seed)
             trace = []
@@ -59,7 +61,8 @@ def save_json(path, data):
 
 def run_training(output, steps=32768, max_seconds=600, device="cuda", episodes=40,
                  menagerie=None, eval_robots=("chain5",), seed=41,
-                 contract_path="experiments/calibration-v1.json"):
+                 contract_path="experiments/calibration-v1.json", reward_profile="baseline",
+                 eval_seed_start=10001):
     import torch
     from stable_baselines3 import PPO
     from stable_baselines3.common.callbacks import BaseCallback
@@ -73,14 +76,19 @@ def run_training(output, steps=32768, max_seconds=600, device="cuda", episodes=4
     contract = json.loads(Path(contract_path).read_text())
     run_id = "calibration-"+uuid.uuid4().hex[:12]
     started = time.monotonic()
-    env = DummyVecEnv([lambda i=i: CalibrationEnv(robot_seed=23+i*11) for i in range(4)])
+    env = DummyVecEnv([lambda i=i: CalibrationEnv(robot_seed=23+i*11,
+                      reward_profile=reward_profile) for i in range(4)])
     model = PPO("MlpPolicy", env, seed=seed, device=device, n_steps=256, batch_size=256,
                 n_epochs=6, learning_rate=.0003, gamma=.97, ent_coef=.02,
                 policy_kwargs=dict(net_arch=dict(pi=[64, 64], vf=[64, 64])), verbose=0)
     model.save(output/"untrained")
-    baselines = {name: evaluate(name, eval_robots, episodes, menagerie=menagerie)
+    baselines = {name: evaluate(name, eval_robots, episodes, seed_start=eval_seed_start,
+                                menagerie=menagerie,
+                                reward_profile=reward_profile)
                  for name in ("fixed", "information_gain")}
-    baselines["untrained"] = evaluate(model, eval_robots, episodes, menagerie=menagerie)
+    baselines["untrained"] = evaluate(model, eval_robots, episodes,
+                                      seed_start=eval_seed_start, menagerie=menagerie,
+                                      reward_profile=reward_profile)
     save_json(output/"baselines.json", baselines)
     training_started = time.monotonic()
 
@@ -110,7 +118,9 @@ def run_training(output, steps=32768, max_seconds=600, device="cuda", episodes=4
                          gpu=torch.cuda.get_device_name(0) if device=="cuda" else None)), flush=True)
     model.learn(total_timesteps=steps, callback=callback)
     model.save(output/"policy")
-    candidate = evaluate(model, eval_robots, episodes, menagerie=menagerie)
+    candidate = evaluate(model, eval_robots, episodes, seed_start=eval_seed_start,
+                         menagerie=menagerie,
+                         reward_profile=reward_profile)
     baseline = baselines["fixed"]
     fixed_success = {(r["robot"], r["seed"]): r for r in baseline["rows"] if r["accepted"]}
     matched = [(fixed_success[(r["robot"], r["seed"])]["moves"], r["moves"])
@@ -122,6 +132,8 @@ def run_training(output, steps=32768, max_seconds=600, device="cuda", episodes=4
     result = dict(run_id=run_id, simulation_only=True, backend="MuJoCo kinematic calibration",
                   torch_device=str(model.device), torch_version=torch.__version__,
                   gpu=torch.cuda.get_device_name(0) if device=="cuda" else None,
+                  reward_profile=reward_profile,
+                  eval_seed_start=eval_seed_start,
                   actual_steps=model.num_timesteps, wall_seconds=time.monotonic()-started,
                   training_robot_families=["chain4", "chain6", "chain7"],
                   eval_robots=list(eval_robots), contract=contract,
@@ -150,6 +162,7 @@ def main():
     parser.add_argument("--robots", nargs="+", default=["chain5"])
     parser.add_argument("--policy", help="Evaluate an existing checkpoint without training")
     parser.add_argument("--adapter", action="append", default=[], help="Explicit MJCF adapter JSON for an unseen robot")
+    parser.add_argument("--reward-profile", default="baseline")
     args = parser.parse_args()
     if args.policy:
         from .robot import load_adapter
@@ -159,13 +172,15 @@ def main():
         model = PPO.load(args.policy, device=args.device)
         output = Path(args.output); output.mkdir(parents=True, exist_ok=True)
         result = {name: evaluate(policy, robots, args.episodes, seed_start=args.seed_start,
-                                 menagerie=args.menagerie, adapter_specs=adapters)
+                                 menagerie=args.menagerie, adapter_specs=adapters,
+                                 reward_profile=args.reward_profile)
                   for name, policy in (("fixed", "fixed"), ("information_gain", "information_gain"), ("learned", model))}
         save_json(output/"cross_robot_evaluation.json", result)
         print(json.dumps({n: {k: v for k, v in r.items() if k != "rows"} for n, r in result.items()}))
     else:
         run_training(args.output, args.steps, args.max_seconds, args.device, args.episodes,
-                     args.menagerie, tuple(args.robots), contract_path=args.contract)
+                     args.menagerie, tuple(args.robots), contract_path=args.contract,
+                     reward_profile=args.reward_profile, eval_seed_start=args.seed_start)
 
 
 if __name__ == "__main__":

@@ -1,0 +1,47 @@
+{
+  "task": "active_calibration_probe_selection",
+  "baseline_run_id": "calibration-24db2f3bfc7b",
+  "observation": "The 131072-step baseline PPO recovered 65.38% on its cloud evaluation and 78.00% on fresh cross-robot seeds 50001-50040, below the scripted controls.",
+  "evidence": [
+    {
+      "mission_id": "a656080aa71b4906b71693d14de4d5e6",
+      "signals": ["learned_recovery_rate", "baseline_recovery_rate", "oracle_false_passes"],
+      "finding": "The learned policy recovered 65.38% versus 80.77% for the fixed routine, with zero oracle false passes."
+    }
+  ],
+  "hypothesis": "The terminal-heavy reward provides insufficient local credit for collecting usable, three-dimensionally exciting calibration samples.",
+  "intervention": {
+    "type": "reward",
+    "single_major_change": "Compare baseline reward with dense sample, information, excitation, and validation-readiness shaping.",
+    "profiles": ["baseline", "sample_dense", "information_dense", "excitation_dense", "readiness_dense"]
+  },
+  "evaluation": {
+    "success_spec_version": "calibration-v2",
+    "fixed_seed_set": "60001-60040",
+    "episodes_per_profile": 40,
+    "training_steps_per_profile": 8192,
+    "primary_metric": "recoverable_case_acceptance_rate",
+    "safety_metrics": ["oracle_false_passes", "joint_limit_violations", "collision_or_ik_rejections"]
+  },
+  "candidate_run_ids": {
+    "baseline": "calibration-7c2671280d3f",
+    "sample_dense": "calibration-90de2bd63361",
+    "information_dense": "calibration-93acc976717c",
+    "excitation_dense": "calibration-76c2f4e92676",
+    "readiness_dense": "calibration-195c86abf888"
+  },
+  "results": {
+    "baseline_recovery_rate": 0.0,
+    "sample_dense_recovery_rate": 0.0,
+    "information_dense_recovery_rate": 0.13793103448275862,
+    "excitation_dense_recovery_rate": 0.0,
+    "readiness_dense_recovery_rate": 0.0,
+    "oracle_false_passes_all_profiles": 0,
+    "fixed_recovery_rate": 0.896551724137931,
+    "information_gain_heuristic_recovery_rate": 0.896551724137931
+  },
+  "safety_regression": false,
+  "decision": "inconclusive",
+  "reason": "The short diagnostic identified information-dense shaping as the only profile with any held-out success, but 4 of 29 recoverable successes is far below both controls. The 8192-step budget is a smoke test, not enough evidence to promote or rank full-training candidates.",
+  "simulation_only": true
+}

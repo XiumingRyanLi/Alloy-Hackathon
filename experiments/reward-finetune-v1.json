@@ -1,0 +1,59 @@
+{
+  "task": "active_calibration_probe_selection",
+  "baseline_run_id": "calibration-24db2f3bfc7b",
+  "observation": "From-scratch 8192-step reward smoke tests were too short for four of five profiles; the frozen 131072-step PPO already contains useful probe-selection behavior.",
+  "evidence": [
+    {
+      "mission_id": "a656080aa71b4906b71693d14de4d5e6",
+      "signals": ["learned_recovery_rate", "oracle_false_passes", "training_steps"],
+      "finding": "The frozen GPU PPO reached 65.38% recovery with zero oracle false passes after 131072 steps."
+    },
+    {
+      "mission_id": "reward-smoke-v1",
+      "signals": ["profile_recovery_rate", "collision_or_ik_rejections"],
+      "finding": "Information-dense shaping was the only 8192-step from-scratch profile with held-out success, but all candidates remained below controls."
+    }
+  ],
+  "hypothesis": "Warm-starting from the trained PPO will preserve useful probe behavior and expose reward-profile effects with a 4096-step fine-tuning budget.",
+  "intervention": {
+    "type": "reward",
+    "single_major_change": "Fine-tuning reward profile from one identical frozen PPO checkpoint.",
+    "baseline": "Untouched GPU-trained PPO checkpoint",
+    "profiles": ["sample_dense", "information_dense", "excitation_dense", "readiness_dense"]
+  },
+  "evaluation": {
+    "success_spec_version": "calibration-v2",
+    "fixed_seed_set": "70001-70040",
+    "episodes": 40,
+    "fine_tune_steps_per_candidate": 4096,
+    "primary_metric": "recoverable_case_acceptance_rate",
+    "minimum_improvement": 0.05,
+    "safety_metrics": ["oracle_false_passes", "joint_limit_violations", "collision_or_ik_rejections"]
+  },
+  "candidate_artifacts": {
+    "sample_dense": "recordings/reward-finetune-v1/sample_dense/policy.zip",
+    "information_dense": "recordings/reward-finetune-v1/information_dense/policy.zip",
+    "excitation_dense": "recordings/reward-finetune-v1/excitation_dense/policy.zip",
+    "readiness_dense": "recordings/reward-finetune-v1/readiness_dense/policy.zip"
+  },
+  "baseline_metrics": {
+    "recoverable_case_acceptance_rate": 0.8064516129032258,
+    "accepted_recoverable_cases": 25,
+    "recoverable_cases": 31,
+    "oracle_false_passes": 0
+  },
+  "candidate_metrics": {
+    "sample_dense_recovery_rate": 0.8064516129032258,
+    "information_dense_recovery_rate": 0.8064516129032258,
+    "excitation_dense_recovery_rate": 0.8064516129032258,
+    "readiness_dense_recovery_rate": 0.8387096774193549,
+    "readiness_dense_accepted_recoverable_cases": 26,
+    "oracle_false_passes_all_candidates": 0
+  },
+  "best_candidate": "readiness_dense",
+  "best_recovery_improvement": 0.032258064516129115,
+  "safety_regression": false,
+  "decision": "inconclusive",
+  "reason": "Readiness shaping improved one of 31 recoverable cases after 4096 warm-start steps, below the predeclared 5-point threshold and below both scripted controls at 28 of 31.",
+  "simulation_only": true
+}

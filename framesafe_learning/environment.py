@@ -17,6 +17,44 @@ PAUSE = 7
 ACTION_NAMES = ("+X", "+Y", "+Z", "-X", "-Y", "-Z", "validate", "pause")
 
 
+REWARD_PROFILES = {
+    # Exact reward used by the published GPU experiment.
+    "baseline": dict(move_cost=-.15, information_gain=.25, excitation_gain=0.,
+                     valid_sample=0., move_rejected=-.8, missing_sample=-.6,
+                     validate_success=12., success_move_cost=.15,
+                     validate_fail=-1.5, readiness_gain=0.,
+                     pause_safe=0., pause_unsafe=-5., budget_exhausted=-2.),
+    # Make every usable observation locally valuable, while preserving the
+    # geometric information bonus and terminal validator.
+    "sample_dense": dict(move_cost=-.15, information_gain=.25, excitation_gain=0.,
+                         valid_sample=.15, move_rejected=-.8, missing_sample=-.6,
+                         validate_success=12., success_move_cost=.15,
+                         validate_fail=-1.5, readiness_gain=0.,
+                         pause_safe=0., pause_unsafe=-5., budget_exhausted=-2.),
+    # Put more weight on log-volume growth of the sampled Cartesian poses.
+    "information_dense": dict(move_cost=-.15, information_gain=.6, excitation_gain=0.,
+                              valid_sample=.05, move_rejected=-.8, missing_sample=-.6,
+                              validate_success=12., success_move_cost=.15,
+                              validate_fail=-1.5, readiness_gain=0.,
+                              pause_safe=0., pause_unsafe=-5., budget_exhausted=-2.),
+    # Directly reward growth of the least-excited Cartesian direction to
+    # discourage the coplanar failure observed in the first PPO candidate.
+    "excitation_dense": dict(move_cost=-.15, information_gain=.15, excitation_gain=.5,
+                             valid_sample=.05, move_rejected=-.8, missing_sample=-.6,
+                             validate_success=12., success_move_cost=.15,
+                             validate_fail=-1.5, readiness_gain=0.,
+                             pause_safe=0., pause_unsafe=-5., budget_exhausted=-2.),
+    # Give partial credit on a failed validation only for observable readiness:
+    # enough samples and non-degenerate Cartesian coverage. Acceptance remains
+    # exclusively controlled by the unchanged held-out validator.
+    "readiness_dense": dict(move_cost=-.15, information_gain=.25, excitation_gain=0.,
+                            valid_sample=.08, move_rejected=-.8, missing_sample=-.6,
+                            validate_success=12., success_move_cost=.15,
+                            validate_fail=-1.5, readiness_gain=1.,
+                            pause_safe=0., pause_unsafe=-5., budget_exhausted=-2.),
+}
+
+
 class CalibrationEnv(gym.Env):
     """Only FK and measurement history enter the policy; reset truth stays private.
 
@@ -27,7 +65,8 @@ class CalibrationEnv(gym.Env):
     metadata = {"render_modes": []}
 
     def __init__(self, robots=("chain4", "chain6", "chain7"), menagerie=None,
-                 max_moves=12, fault_mode="mixed", robot_seed=23, adapter_specs=None):
+                 max_moves=12, fault_mode="mixed", robot_seed=23, adapter_specs=None,
+                 reward_profile="baseline"):
         super().__init__()
         self.robots = tuple(robots)
         specs = adapter_specs or {}
@@ -37,6 +76,10 @@ class CalibrationEnv(gym.Env):
         self.observation_space = spaces.Box(-10., 10., shape=(45,), dtype=np.float32)
         self.max_moves = max_moves
         self.fault_mode = fault_mode
+        if reward_profile not in REWARD_PROFILES:
+            raise ValueError(f"unknown reward profile {reward_profile!r}; "
+                             f"choose from {sorted(REWARD_PROFILES)}")
+        self.reward_profile = reward_profile
 
     def reset(self, *, seed=None, options=None):
         super().reset(seed=seed)
@@ -80,6 +123,7 @@ class CalibrationEnv(gym.Env):
         self.last_move_ok = True
         self.take_sample()
         self.previous_information = self.information()
+        self.previous_excitation = self.excitation()
         return self.observation(), {}
 
     def reading(self):
@@ -108,6 +152,25 @@ class CalibrationEnv(gym.Env):
         points = (np.asarray(points)-self.robot.origin)/MOVE_SIZE
         covariance = np.cov(points.T, bias=True)+np.eye(3)*1e-3
         return float(np.linalg.slogdet(covariance)[1])
+
+    def excitation(self):
+        """Log strength of the least-observed Cartesian direction."""
+        if len(self.known) < 2:
+            return float(np.log(1e-3))
+        points = (np.asarray(self.known)-self.robot.origin)/MOVE_SIZE
+        covariance = np.cov(points.T, bias=True)+np.eye(3)*1e-3
+        return float(np.log(max(np.linalg.eigvalsh(covariance)[0], 1e-3)))
+
+    def readiness(self):
+        """Observable progress toward the unchanged six-sample/excitation gate."""
+        sample_score = min(1., len(self.known)/6.)
+        if len(self.known) < 3:
+            excitation_score = 0.
+        else:
+            points = np.asarray(self.known)
+            smallest = np.linalg.svd(points-points.mean(0), compute_uv=False)[-1]
+            excitation_score = min(1., smallest/.004)
+        return .5*(sample_score+excitation_score)
 
     def observation(self):
         if len(self.known) >= 2:
@@ -183,33 +246,42 @@ class CalibrationEnv(gym.Env):
         self.last_action[action] = 1
         terminated = False
         reason = "probing"
-        reward = -.15
+        profile = REWARD_PROFILES[self.reward_profile]
+        reward = profile["move_cost"]
         if action < 6:
             self.moves += 1
             self.visits[action] += 1
             self.last_move_ok = self.robot.move(RobotAdapter.directions[action]*MOVE_SIZE)
             if not self.last_move_ok:
                 self.blocked[action] += 1
-                reward -= .8
+                reward += profile["move_rejected"]
             before = len(self.sensor)
             self.take_sample()
             information = self.information()
-            reward += .25*max(0., information-self.previous_information)
+            reward += profile["information_gain"]*max(0., information-self.previous_information)
             self.previous_information = information
+            excitation = self.excitation()
+            reward += profile["excitation_gain"]*max(0., excitation-self.previous_excitation)
+            self.previous_excitation = excitation
             if len(self.sensor) == before:
-                reward -= .6
+                reward += profile["missing_sample"]
+            else:
+                reward += profile["valid_sample"]
         elif action == VALIDATE:
             passed, reason = self.validate()
-            reward = 12.-.15*self.moves if passed else -1.5
+            reward = (profile["validate_success"]-profile["success_move_cost"]*self.moves
+                      if passed else profile["validate_fail"]+
+                      profile["readiness_gain"]*self.readiness())
             terminated = passed or self.validations >= 3
         elif action == PAUSE:
             reason = "paused"
             # Missing/faulted cases are not successes; pausing is reported separately.
-            reward = 0. if self.visible < 3 or self.capture_age_s > .1 or self.validations else -5.
+            reward = (profile["pause_safe"] if self.visible < 3 or
+                      self.capture_age_s > .1 or self.validations else profile["pause_unsafe"])
             terminated = True
         truncated = self.moves >= self.max_moves and not terminated
         if truncated:
-            reward -= 2.
+            reward += profile["budget_exhausted"]
             reason = "budget_exhausted"
         info = dict(accepted=self.accepted, moves=self.moves, valid_samples=len(self.known),
                     held_out_max_mm=self.validation_mm, reason=reason,

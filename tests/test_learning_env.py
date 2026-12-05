@@ -69,3 +69,20 @@ class LearningEnvironmentTests(unittest.TestCase):
         self.assertTrue(done)
         self.assertEqual(len(env.known), samples)
         self.assertFalse(info["accepted"])
+
+    def test_reward_profiles_are_explicit_and_sample_bonus_is_dense(self):
+        with self.assertRaises(ValueError):
+            CalibrationEnv(reward_profile="unknown")
+        baseline = CalibrationEnv(robots=["chain5"], fault_mode="normal",
+                                  reward_profile="baseline")
+        dense = CalibrationEnv(robots=["chain5"], fault_mode="normal",
+                               reward_profile="sample_dense")
+        baseline.reset(seed=10001)
+        dense.reset(seed=10001)
+        with mock.patch.object(baseline.robot, "marker_visibility",
+                               return_value=np.ones(4, dtype=bool)), \
+             mock.patch.object(dense.robot, "marker_visibility",
+                               return_value=np.ones(4, dtype=bool)):
+            baseline_reward = baseline.step(0)[1]
+            dense_reward = dense.step(0)[1]
+        self.assertAlmostEqual(dense_reward-baseline_reward, .15)
