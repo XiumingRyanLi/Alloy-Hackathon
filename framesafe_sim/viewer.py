@@ -9,6 +9,8 @@ import numpy as np
 import viser
 from scipy.spatial.transform import Rotation
 
+from .calibration import CalibrationDemo
+
 
 def _rotation_wxyz(matrix: np.ndarray) -> np.ndarray:
     xyzw = Rotation.from_matrix(matrix.reshape(3, 3)).as_quat()
@@ -38,6 +40,7 @@ class MujocoViserScene:
         self.data = data
         self.handles: dict[int, object] = {}
         self.site_handles: dict[int, object] = {}
+        self.label_handles: dict[int, object] = {}
         server.scene.set_up_direction("+z")
         hidden_geom_ids = {
             geom_id
@@ -127,7 +130,7 @@ class MujocoViserScene:
                 axes_length=0.09,
                 axes_radius=0.004,
             )
-            server.scene.add_label(
+            self.label_handles[site_id] = server.scene.add_label(
                 f"/frames/{site_name}/label",
                 site_labels[site_name],
                 position=np.asarray(data.site_xpos[site_id]) + np.array((0.0, 0.0, 0.07)),
@@ -152,6 +155,9 @@ class MujocoViserScene:
             for site_id, handle in self.site_handles.items():
                 handle.position = np.asarray(self.data.site_xpos[site_id])
                 handle.wxyz = _rotation_wxyz(np.asarray(self.data.site_xmat[site_id]))
+                self.label_handles[site_id].position = (
+                    np.asarray(self.data.site_xpos[site_id]) + (0.0, 0.0, 0.07)
+                )
 
 
 def run_browser(
@@ -194,7 +200,20 @@ def run_browser(
         "Simulation only. No physical robot is commanded."
     )
 
+    demo = None
+    if (
+        model.nu == 6
+        and mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_SITE, "polaris_vega_frame") >= 0
+    ):
+        demo = CalibrationDemo(server, model, data)
+
     while True:
-        mujoco.mj_step(model, data)
+        started = time.monotonic()
+        # Advance a full render interval: the old loop ran physics ~16x too slowly.
+        for _ in range(max(1, round((1.0 / 30.0) / model.opt.timestep))):
+            mujoco.mj_step(model, data)
+        if demo is not None:
+            demo.tick(1.0 / 30.0)
+        mujoco.mj_forward(model, data)
         scene.update()
-        time.sleep(1.0 / 30.0)
+        time.sleep(max(0.0, 1.0 / 30.0 - (time.monotonic() - started)))

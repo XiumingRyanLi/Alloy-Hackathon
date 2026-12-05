@@ -1,0 +1,202 @@
+"""Synthetic tracker commissioning using actual MuJoCo tool positions."""
+
+from __future__ import annotations
+
+from collections import deque
+import json
+from pathlib import Path
+import time
+
+import mujoco
+import numpy as np
+from scipy.spatial.transform import Rotation
+
+
+def fit_transform(sensor: np.ndarray, world: np.ndarray):
+    """Fit world = scale * sensor @ rotation.T + translation; reject poor excitation."""
+    x, y = sensor - sensor.mean(0), world - world.mean(0)
+    singular = np.linalg.svd(x, compute_uv=False)
+    if len(sensor) < 6 or singular[-1] < 0.002 or singular[-1] / singular[0] < 0.02:
+        raise ValueError("Probe positions do not span three dimensions. Collect more motion.")
+    u, _, vt = np.linalg.svd(x.T @ y)
+    correction = np.eye(3)
+    correction[-1, -1] = np.linalg.det(vt.T @ u.T)
+    rotation = vt.T @ correction @ u.T
+    scale = np.sum(y * (x @ rotation.T)) / np.sum(x * x)
+    translation = world.mean(0) - scale * sensor.mean(0) @ rotation.T
+    return scale, rotation, translation
+
+
+class CalibrationDemo:
+    """Main-thread state machine. UI callbacks only enqueue actions."""
+
+    def __init__(self, server, model, data):
+        self.server, self.model, self.data = server, model, data
+        self.actions = deque()
+        self.rng = np.random.default_rng(42)
+        self.tool = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_SITE, "gripperframe")
+        self.camera = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_BODY, "tracking_camera")
+        self.reference = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_SITE, "fixed_reference")
+        self.origin = model.body_pos[self.camera].copy()
+        self.quat = model.body_quat[self.camera].copy()
+        self.reference_origin = model.site_pos[self.reference].copy()
+        self.home = data.qpos.copy()
+        self.scale = 1.0
+        self.visible = True
+        self.blocked = False
+        self.running = False
+        self.estimate = (1.0, np.eye(3), np.zeros(3))
+        self.samples = []
+        self.probes = []
+        self.status = "UNCONFIGURED — run calibration to establish the transform."
+        self.result = "No calibration evidence yet."
+        self.error_mm = 0.0
+        self.trace = []
+        self.round = 0
+        self.started = time.monotonic()
+        self.ghost = server.scene.add_icosphere(
+            "/calibration/estimated_tool", radius=0.035, color=(245, 65, 65)
+        )
+        self.line = server.scene.add_line_segments(
+            "/calibration/error", points=np.zeros((1, 2, 3), dtype=np.float32),
+            colors=(245, 65, 65), line_width=5,
+        )
+        with server.gui.add_folder("Break My Calibration"):
+            self.panel = server.gui.add_markdown("")
+            for label, action in [
+                ("Run calibration / recover", "calibrate"),
+                ("Bump Polaris camera", "camera"),
+                ("Send millimetres", "units"),
+                ("Block / restore tracking", "occlusion"),
+                ("Move fixed reference", "reference"),
+                ("Reset challenge", "reset"),
+            ]:
+                button = server.gui.add_button(label)
+                button.on_click(lambda _, action=action: self.actions.append(action))
+
+    def observation(self):
+        # Ground truth generates the synthetic sensor; it is never supplied to the solver.
+        rotation = self.data.xmat[self.camera].reshape(3, 3)
+        position = self.data.xpos[self.camera]
+        world = self.data.site_xpos[self.tool].copy()
+        sensor = (world - position) @ rotation * self.scale
+        sensor += self.rng.normal(0, 0.00015 * self.scale, 3)
+        return sensor, world
+
+    def begin(self):
+        if not self.visible or self.blocked:
+            self.status = "PAUSED — restore tracking or reset the moved reference first."
+            return
+        self.round += 1
+        self.started = time.monotonic()
+        self.samples = []
+        self.probes = []
+        # Frozen deterministic baseline. Ten fit poses, four unseen validation poses.
+        rng = np.random.default_rng(18)
+        for _ in range(14):
+            q = self.home.copy()
+            q[:3] += rng.uniform(-0.42, 0.42, 3)
+            q[4] += rng.uniform(-0.25, 0.25)
+            self.probes.append(q)
+        self.running = True
+        self.probe_index = 0
+        self.probe_elapsed = 0.0
+        self.status = "TESTING — collecting robot/tool and synthetic tracker pairs."
+        self.result = "Validation poses are excluded from transform fitting."
+
+    def finish(self):
+        sensor = np.array([s[0] for s in self.samples])
+        world = np.array([s[1] for s in self.samples])
+        try:
+            candidate = fit_transform(sensor[:10], world[:10])
+            scale, rotation, translation = candidate
+            predicted = scale * sensor @ rotation.T + translation
+            errors = np.linalg.norm(predicted - world, axis=1)
+            heldout = float(np.max(errors[10:]))
+            passed = heldout < 0.003
+            if passed:
+                self.estimate = candidate
+            self.status = "APPROVED — held-out error below 3 mm." if passed else "PAUSED — validation failed."
+            self.result = (
+                f"Fit RMS: {np.sqrt(np.mean(errors[:10] ** 2))*1000:.2f} mm · "
+                f"held-out max: {heldout*1000:.2f} mm\n\n"
+                f"14 probes · {time.monotonic()-self.started:.1f} s · "
+                f"sensor-to-metre scale: {scale:.6f}"
+            )
+            record = dict(round=self.round, approved=passed, fit_points=10,
+                          heldout_points=4, heldout_max_m=heldout,
+                          scale=scale, rotation=rotation.tolist(), translation=translation.tolist(),
+                          observations=sensor.tolist(), tool_positions=world.tolist())
+            out = Path("recordings/calibration")
+            out.mkdir(parents=True, exist_ok=True)
+            (out / f"round-{time.time_ns()}.json").write_text(json.dumps(record, indent=2))
+        except ValueError as exc:
+            self.status = "PAUSED — insufficient observability."
+            self.result = str(exc)
+        self.running = False
+        self.data.ctrl[:] = self.home[:self.model.nu]
+
+    def action(self, action):
+        self.running = False
+        if action == "calibrate":
+            self.begin()
+        elif action == "camera":
+            self.model.body_pos[self.camera] += self.rng.uniform(-0.18, 0.18, 3)
+            old = Rotation.from_quat(self.model.body_quat[self.camera][[1, 2, 3, 0]])
+            new = Rotation.from_rotvec(self.rng.uniform(-0.25, 0.25, 3)) * old
+            self.model.body_quat[self.camera] = new.as_quat()[[3, 0, 1, 2]]
+            self.status = "REVALIDATE — tracker pose changed; calibration approval revoked."
+        elif action == "units":
+            self.scale = 1000.0 if self.scale == 1 else 1.0
+            self.status = "REVALIDATE — sensor scale changed; run diagnostic probes."
+        elif action == "occlusion":
+            self.visible = not self.visible
+            self.status = "PAUSED — tracking unavailable." if not self.visible else "REVALIDATE — tracking restored."
+        elif action == "reference":
+            self.model.site_pos[self.reference] += (0.08, 0.04, 0.02)
+            self.blocked = True
+            self.status = "PAUSED — fixed reference moved. Reset required; no automatic approval."
+        elif action == "reset":
+            self.model.body_pos[self.camera] = self.origin
+            self.model.body_quat[self.camera] = self.quat
+            self.model.site_pos[self.reference] = self.reference_origin
+            self.scale, self.visible, self.blocked = 1.0, True, False
+            self.data.qpos[:] = self.home
+            self.data.qvel[:] = 0
+            self.data.ctrl[:] = self.home[:self.model.nu]
+            self.status = "UNCONFIGURED — challenge reset. Run calibration."
+            self.result = "No calibration approved for this round."
+        if action != "calibrate":
+            self.data.ctrl[:] = self.data.qpos[:self.model.nu]
+
+    def tick(self, dt):
+        while self.actions:
+            self.action(self.actions.popleft())
+        if self.running:
+            self.data.ctrl[:] = self.probes[self.probe_index][:self.model.nu]
+            self.probe_elapsed += dt
+            if self.probe_elapsed >= 0.8:
+                self.samples.append(self.observation())
+                self.probe_index += 1
+                self.probe_elapsed = 0.0
+                if self.probe_index == len(self.probes):
+                    self.finish()
+        if self.visible:
+            sensor, world = self.observation()
+            scale, rotation, translation = self.estimate
+            predicted = scale * sensor @ rotation.T + translation
+            self.error_mm = float(np.linalg.norm(predicted - world) * 1000)
+            self.ghost.position = predicted
+            self.ghost.color = (40, 210, 120) if self.error_mm < 3 else (245, 65, 65)
+            self.line.points = np.array([[world, predicted]], dtype=np.float32)
+        self.ghost.visible = self.visible
+        self.line.visible = self.visible
+        self.panel.content = (
+            f"**{self.status}**\n\n"
+            f"Live tool alignment error: **{self.error_mm:.1f} mm**\n\n"
+            f"Probe: {len(self.samples)}/14 · Tracking: {'visible' if self.visible else 'occluded'}\n\n"
+            f"{self.result}\n\n"
+            "Green/red sphere = tool position reconstructed using the estimated calibration. "
+            "Tracker observations are simulated. Fault notifications are injected ground truth; "
+            "fault classification and learned probe selection are not implemented yet."
+        )

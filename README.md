@@ -23,6 +23,32 @@ Read [PROJECT_CONTEXT.md](PROJECT_CONTEXT.md) before implementation.
 
 Hackathon implementation in progress.
 
+## Break My Calibration
+
+Launch `./scripts/start-room orthopaedic_theatre` and open the browser viewer.
+The **Break My Calibration** panel offers a complete deterministic demo:
+
+1. Click **Run calibration / recover**. The TM arm performs 14 probe poses.
+   Ten measured tool positions fit a sensor-to-world similarity transform;
+   four held-out positions must have less than 3 mm maximum error.
+2. Click **Bump Polaris camera** and watch the red reconstructed tool position
+   diverge. Run calibration again to recover the relationship.
+3. Click **Send millimetres** and repeat. The solver estimates the unit scale
+   as well as rotation and translation.
+4. **Block / restore tracking** prevents calibration while observations are
+   unavailable. **Move fixed reference** latches a pause until **Reset challenge**.
+
+The green/red sphere and connecting line show the estimated tool position and
+alignment error. Evidence is saved under `recordings/calibration/` as JSON with
+raw observation pairs, transform, fit/validation counts, and held-out error.
+
+This slice uses a synthetic Polaris position stream with 0.15 mm Gaussian
+noise and a fixed seeded probe sequence. Fault notifications are provided by
+the fault injector. Automatic fault diagnosis, full orientation/hand-eye
+calibration, learned probe selection, Alloy uploads, Antioch evaluation and
+OpenAI commentary are not connected to this demo yet. The fitted transform
+uses measured probe pairs; simulator camera truth only generates observations.
+
 ## MuJoCo environment suite
 
 The initial environment package contains three calibration topologies:
