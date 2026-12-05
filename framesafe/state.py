@@ -8,8 +8,10 @@ from .contract import DeviceContract
 from .gate import (FOLLOW, PAUSE, REVALIDATE, CalibrationResult, Tick, Verdict,
                    evaluate_calibration, evaluate_tick)
 
-TRANSIENT = {"occlusion", "poor_fit", "stale"}
-LATCHING = {"reference_moved", "reference_unverifiable"}
+# Visibility and timing faults clear on their own; every resumed tick re-runs the
+# reference-shift check, so a reference that moved while hidden is still caught.
+TRANSIENT = {"occlusion", "poor_fit", "stale", "reference_unverifiable"}
+LATCHING = {"reference_moved"}
 
 
 class State(str, Enum):

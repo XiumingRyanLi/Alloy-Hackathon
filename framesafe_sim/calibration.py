@@ -76,6 +76,7 @@ class CalibrationDemo:
             data.site_xpos[self.tool]-data.xpos[cluster]
         )
         self.tracker_frames = {name: self.tracker.sample(name) for name in self.tracker.clusters}
+        self.fk_at_sample = data.site_xpos[self.tool].copy()
         self.tracker_elapsed = 0.0
         self.sample_evidence = []
         self.home = data.qpos.copy()
@@ -269,6 +270,9 @@ class CalibrationDemo:
             self.tracker_elapsed %= 1/60
             if not self.tracker_hold:  # Stale fault: the tracker stops publishing new frames.
                 self.tracker_frames = {name: self.tracker.sample(name) for name in self.tracker.clusters}
+                # Robot FK from the same instant as the tracker frame, so arm motion
+                # between sample and gate tick cannot look like a calibration error.
+                self.fk_at_sample = self.data.site_xpos[self.tool].copy()
             self.visible = self.tracker_frames["tool"].tracked
         if self.motion_time < self.motion_duration:
             self.motion_time = min(self.motion_duration, self.motion_time + dt)
@@ -312,6 +316,8 @@ class CalibrationDemo:
             self.start_motion(self.motion_target)
             return
         if action in ("calibrate", "reset"):
+            if self.running:  # Restarting mid-run: close the old run so TESTING cannot stick.
+                self.abort_calibration()
             self.running = False
             self.motion_duration = 0.0
         else:
@@ -377,7 +383,7 @@ class CalibrationDemo:
             float(self.data.time),
             {name: reading_from_observation(frame, self.scale) for name, frame in self.tracker_frames.items()},
             None if observed is None else observed[0],
-            self.data.site_xpos[self.tool].copy(),
+            self.fk_at_sample.copy(),
         )
         before = self.workflow.state
         self.verdict = self.workflow.tick(tick)

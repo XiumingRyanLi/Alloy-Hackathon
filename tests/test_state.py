@@ -73,6 +73,13 @@ class StateTests(unittest.TestCase):
         wf.tick(clock.tick())
         self.assertIs(wf.state, State.PAUSED)
 
+    def test_reference_hidden_then_visible_resumes(self):
+        wf, clock = active()
+        wf.tick(clock.tick(ref=reading(tracked=False)))
+        self.assertIs(wf.state, State.PAUSED)
+        wf.tick(clock.tick())
+        self.assertIs(wf.state, State.ACTIVE)
+
     def test_reference_moved_latches(self):
         wf, clock = active()
         wf.tick(clock.tick(ref=reading(REF + (0.03, 0, 0))))

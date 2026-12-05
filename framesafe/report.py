@@ -18,6 +18,7 @@ from pathlib import Path
 import sys
 
 DEFAULT_MODEL = "gpt-5-mini"
+GATE_ACTION = {"ACTIVE": "follow", "APPROVED": "follow", "REVALIDATE": "revalidate"}
 
 SCHEMA = {
     "type": "object", "additionalProperties": False,
@@ -85,11 +86,27 @@ def validate_report(report: dict, summary: dict) -> list[str]:
             problems.append(f"cites check {item.get('check')!r} not in the evidence")
     if report.get("recommended_action") not in summary["allowed_actions"]:
         problems.append(f"action {report.get('recommended_action')!r} not allowed by the contract")
+    gate_action = GATE_ACTION.get(summary["final_state"], "pause")
+    if report.get("recommended_action") != gate_action:
+        problems.append(f"action {report.get('recommended_action')!r} contradicts the gate's {gate_action!r}")
+    for item in report.get("evidence", []):
+        check = summary["decisive_checks"].get(item.get("check"))
+        if check is None:
+            continue
+        for key in ("value", "limit"):
+            if not _same(item.get(key), check[key]):
+                problems.append(f"{item['check']} {key} {item.get(key)!r} differs from evidence {check[key]!r}")
     return problems
 
 
+def _same(a, b) -> bool:
+    if a is None or b is None:
+        return a is b
+    return abs(float(a) - float(b)) <= 1e-9 + 1e-6 * abs(float(b))
+
+
 def _template(summary: dict) -> dict:
-    action = {"ACTIVE": "follow", "REVALIDATE": "revalidate"}.get(summary["final_state"], "pause")
+    action = GATE_ACTION.get(summary["final_state"], "pause")
     return {
         "summary": f"Gate ended in {summary['final_state']} with diagnosis {summary['final_diagnosis']}.",
         "diagnosis": summary["final_diagnosis"],
@@ -106,20 +123,25 @@ def _template(summary: dict) -> dict:
 
 def generate_report(record: dict, client=None, model: str | None = None) -> dict:
     summary = evidence_summary(record)
+    errors = []
     if client is None and not os.environ.get("OPENAI_API_KEY"):
         report, source = _template(summary), "template"
     else:
         model = model or os.environ.get("OPENAI_MODEL", DEFAULT_MODEL)
-        if client is None:
-            from openai import OpenAI  # Imported lazily: the gate core does not need it.
-            client = OpenAI()
-        response = client.responses.create(
-            model=model, instructions=INSTRUCTIONS,
-            input=[{"role": "user", "content": json.dumps(summary)}],
-            text={"format": {"type": "json_schema", "name": "framesafe_report",
-                             "schema": SCHEMA, "strict": True}})
-        report, source = json.loads(response.output_text), f"openai:{model}"
-    problems = validate_report(report, summary)
+        try:
+            if client is None:
+                from openai import OpenAI  # Imported lazily: the gate core does not need it.
+                client = OpenAI()
+            response = client.responses.create(
+                model=model, instructions=INSTRUCTIONS,
+                input=[{"role": "user", "content": json.dumps(summary)}],
+                text={"format": {"type": "json_schema", "name": "framesafe_report",
+                                 "schema": SCHEMA, "strict": True}})
+            report, source = json.loads(response.output_text), f"openai:{model}"
+        except Exception as exc:  # A report failure must never block the evidence upload.
+            report, source = _template(summary), "template"
+            errors.append(f"openai report failed: {type(exc).__name__}: {exc}")
+    problems = errors + validate_report(report, summary)
     return {**report, "source": source, "validated": not problems, "problems": problems,
             "contract_version": summary["contract_version"]}
 

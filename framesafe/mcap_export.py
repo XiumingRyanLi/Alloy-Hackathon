@@ -71,8 +71,8 @@ def export_run(record: dict, out_dir: Path) -> Path:
     fault = (record.get("injected_fault") or {}).get("label", "none")
     folder = Path(out_dir) / f"{record['setup']}-{fault}-{record['wall_start_ns']}"
     folder.mkdir(parents=True, exist_ok=True)
-    (folder / "metadata.json").write_text(json.dumps(metadata(record), indent=2))
-    (folder / "run_record.json").write_text(json.dumps(record, indent=2))
+    (folder / "metadata.json").write_text(json.dumps(metadata(record), indent=2, allow_nan=False))
+    (folder / "run_record.json").write_text(json.dumps(record, indent=2, allow_nan=False))
     with open(folder / "framesafe_run.mcap", "wb") as stream:
         writer = Writer(stream)
         writer.start(profile="", library="framesafe")
@@ -90,7 +90,7 @@ def export_run(record: dict, out_dir: Path) -> Path:
             sequence += 1
             stamp = _ns(record, time_s)
             writer.add_message(channel_id=channels[topic], log_time=stamp, publish_time=stamp,
-                               data=json.dumps(message).encode(), sequence=sequence)
+                               data=json.dumps(message, allow_nan=False).encode(), sequence=sequence)
 
         if record.get("calibration"):
             first = record["telemetry"][0]["time_s"] if record.get("telemetry") else 0.0

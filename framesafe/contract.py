@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import asdict, dataclass, fields
 import hashlib
 import json
+import math
 from pathlib import Path
 
 DEFAULT_CONTRACT_PATH = Path(__file__).resolve().parent.parent / "contracts" / "polaris_style_tracker.json"
@@ -61,18 +62,22 @@ def contract_from_dict(data: dict) -> DeviceContract:
     if data["quaternion_order"] not in QUATERNION_ORDERS:
         raise ContractError(f"quaternion_order must be one of {QUATERNION_ORDERS}, got {data['quaternion_order']!r}")
     values = {n: data[n] for n in names}
-    try:
-        for n in ("rate_hz", "max_age_s", "max_rms_m", "heldout_tol_m", "scale_tol",
-                  "reference_tol_m", "agreement_tol_m"):
-            values[n] = float(values[n])
-            if values[n] <= 0:
-                raise ContractError(f"{n} must be positive")
-        for n in ("min_visible_beads", "min_fit_points"):
-            values[n] = int(values[n])
-    except (TypeError, ValueError) as exc:
-        if isinstance(exc, ContractError):
-            raise
-        raise ContractError(f"Device Contract has a non-numeric limit: {exc}") from exc
+    for n in ("rate_hz", "max_age_s", "max_rms_m", "heldout_tol_m", "scale_tol",
+              "reference_tol_m", "agreement_tol_m"):
+        value = values[n]
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            raise ContractError(f"{n} must be a number, got {value!r}")
+        if not math.isfinite(value) or value <= 0:
+            raise ContractError(f"{n} must be a finite positive number, got {value!r}")
+        values[n] = float(value)
+    for n in ("min_visible_beads", "min_fit_points"):
+        value = values[n]
+        if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+            raise ContractError(f"{n} must be a positive integer, got {value!r}")
+    if not isinstance(values["frames"], dict):
+        raise ContractError("frames must be an object mapping frame roles to names")
+    if not isinstance(values["required_clusters"], list) or "tool" not in values["required_clusters"]:
+        raise ContractError("required_clusters must be a list that includes 'tool'")
     values["frames"] = dict(values["frames"])
     values["required_clusters"] = tuple(values["required_clusters"])
     values["recovery_actions"] = tuple(values["recovery_actions"])

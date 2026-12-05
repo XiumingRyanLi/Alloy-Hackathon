@@ -46,3 +46,33 @@ class ContractTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ContractConsistencyTests(unittest.TestCase):
+    def test_tool_cluster_required(self):
+        data = example()
+        data["required_clusters"] = ["base_reference"]
+        with self.assertRaises(ContractError) as raised:
+            contract_from_dict(data)
+        self.assertIn("required_clusters", str(raised.exception))
+
+    def test_infinite_limit_rejected(self):
+        data = example()
+        data["agreement_tol_m"] = float("inf")
+        with self.assertRaises(ContractError) as raised:
+            contract_from_dict(data)
+        self.assertIn("agreement_tol_m", str(raised.exception))
+
+    def test_non_numeric_names_field(self):
+        data = example()
+        data["max_rms_m"] = "small"
+        with self.assertRaises(ContractError) as raised:
+            contract_from_dict(data)
+        self.assertIn("max_rms_m", str(raised.exception))
+
+    def test_frames_must_be_object(self):
+        data = example()
+        data["frames"] = ["tracking_camera"]
+        with self.assertRaises(ContractError) as raised:
+            contract_from_dict(data)
+        self.assertIn("frames", str(raised.exception))

@@ -7,6 +7,7 @@ kept apart from the gate's diagnosis so the two can be compared.
 from __future__ import annotations
 
 import json
+import math
 from pathlib import Path
 import time
 
@@ -32,7 +33,13 @@ class RunRecorder:
         self.fault = {"label": label, "time_s": float(now_s)}
 
     def set_calibration(self, result: CalibrationResult, verdict: Verdict) -> None:
-        self.calibration = {**result.to_dict(), "verdict": verdict.to_dict()}
+        verdict_dict = verdict.to_dict()
+        for check in verdict_dict["checks"]:
+            check["value"], check["limit"] = _num(check["value"]), _num(check["limit"])
+        calibration = result.to_dict()
+        for key in ("scale", "heldout_max_m"):
+            calibration[key] = _num(calibration[key])
+        self.calibration = {**calibration, "verdict": verdict_dict}
 
     def observe(self, now_s: float, state: State, verdict: Verdict, commanded: bool) -> None:
         if commanded and state is not State.ACTIVE:
@@ -85,12 +92,16 @@ class RunRecorder:
         directory.mkdir(parents=True, exist_ok=True)
         label = self.fault["label"] if self.fault else "none"
         path = directory / f"run-{self.setup}-{label}-{time.time_ns()}.json"
-        path.write_text(json.dumps(self.finish(), indent=2))
+        path.write_text(json.dumps(self.finish(), indent=2, allow_nan=False))
         return path
 
 
 def _num(value):
-    return None if value is None else float(value)
+    """JSON-safe number: NaN/Infinity become null so Alloy receives valid JSON."""
+    if value is None:
+        return None
+    value = float(value)
+    return value if math.isfinite(value) else None
 
 
 def _cluster(reading: ClusterReading) -> dict:

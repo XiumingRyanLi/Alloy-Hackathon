@@ -84,3 +84,15 @@ class TelemetryTests(unittest.TestCase):
 
     def test_wall_start_recorded(self):
         self.assertGreater(RunRecorder(CONTRACT, "s").finish()["wall_start_ns"], 0)
+
+
+class NonFiniteTests(unittest.TestCase):
+    def test_nan_saved_as_null(self):
+        from framesafe.gate import Check
+        rec = RunRecorder(CONTRACT, "s")
+        cal = calibration(heldout=float("inf"))
+        rec.set_calibration(cal, Verdict("pause", "heldout_error", [Check("heldout_max_m", False, float("inf"), 0.003)]))
+        rec.observe(1.0, State.PAUSED, Verdict("pause", "poor_fit", [Check("tool_rms_m", False, float("nan"), 0.001)]), False)
+        with tempfile.TemporaryDirectory() as tmp:
+            data = json.loads(rec.save(Path(tmp)).read_text())
+        self.assertIsNone(data["calibration"]["heldout_max_m"])

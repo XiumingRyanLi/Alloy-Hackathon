@@ -62,6 +62,24 @@ class ReportTests(unittest.TestCase):
         self.assertTrue(any("diagnosis" in p for p in problems))
         self.assertTrue(any("made_up" in p for p in problems))
 
+    def test_validate_rejects_action_contradicting_gate(self):
+        bad = dict(good_report(), recommended_action="follow")
+        problems = validate_report(bad, evidence_summary(paused_record()))
+        self.assertTrue(any("action" in p for p in problems))
+
+    def test_validate_rejects_wrong_cited_value(self):
+        bad = dict(good_report(), evidence=[{"check": "reference_shift_m", "value": 0.5,
+                                            "limit": 0.005, "why": "x"}])
+        problems = validate_report(bad, evidence_summary(paused_record()))
+        self.assertTrue(any("value" in p for p in problems))
+
+    def test_openai_failure_falls_back_to_template(self):
+        class Broken:
+            responses = SimpleNamespace(create=lambda **k: (_ for _ in ()).throw(RuntimeError("network down")))
+        report = generate_report(paused_record(), client=Broken(), model="m")
+        self.assertEqual(report["source"], "template")
+        self.assertTrue(any("network down" in p for p in report["problems"]))
+
     def test_openai_report_validated(self):
         client = FakeClient(good_report())
         report = generate_report(paused_record(), client=client, model="test-model")
