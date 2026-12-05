@@ -66,6 +66,13 @@ class CalibrationDemo:
         self.trace = []
         self.round = 0
         self.started = time.monotonic()
+        self.max_speed = np.deg2rad(8.0)
+        self.max_acceleration = np.deg2rad(15.0)
+        self.motion_start = data.ctrl.copy()
+        self.motion_target = data.ctrl.copy()
+        self.motion_time = 0.0
+        self.motion_duration = 0.0
+        self.settle_time = 0.0
         self.ghost = server.scene.add_icosphere(
             "/calibration/estimated_tool", radius=0.035, color=(245, 65, 65)
         )
@@ -74,6 +81,12 @@ class CalibrationDemo:
             colors=(245, 65, 65), line_width=5,
         )
         with server.gui.add_folder("Break My Calibration"):
+            self.speed_control = server.gui.add_slider(
+                "Max joint speed (deg/s)", min=2.0, max=15.0, step=1.0, initial_value=8.0
+            )
+            self.speed_control.on_update(
+                lambda event: self.actions.append(("speed", float(event.target.value)))
+            )
             self.panel = server.gui.add_markdown("")
             for label, action in [
                 ("Run calibration / recover", "calibrate"),
@@ -108,7 +121,7 @@ class CalibrationDemo:
         for _ in range(14):
             q = self.home_ctrl.copy()
             for i in self.arm_actuators:
-                q[i] += rng.uniform(-0.30, 0.30)
+                q[i] += rng.uniform(-0.18, 0.18)
                 if self.model.actuator_ctrllimited[i]:
                     lo, hi = self.model.actuator_ctrlrange[i]
                     q[i] = np.clip(q[i], lo + 0.02, hi - 0.02)
@@ -116,6 +129,7 @@ class CalibrationDemo:
         self.running = True
         self.probe_index = 0
         self.probe_elapsed = 0.0
+        self.start_motion(self.probes[0])
         self.status = "TESTING — collecting robot/tool and synthetic tracker pairs."
         self.result = "Validation poses are excluded from transform fitting."
 
@@ -149,10 +163,59 @@ class CalibrationDemo:
             self.status = "PAUSED — insufficient observability."
             self.result = str(exc)
         self.running = False
-        self.data.ctrl[:] = self.home_ctrl
+        self.start_motion(self.home_ctrl)
+
+    def start_motion(self, target):
+        self.motion_start = self.data.ctrl.copy()
+        self.motion_target = np.array(target, dtype=float).copy()
+        delta = float(np.max(np.abs(
+            self.motion_target[self.arm_actuators] - self.motion_start[self.arm_actuators]
+        )))
+        # Quintic minimum-jerk curve: peak normalized speed 1.875, acceleration 5.774.
+        self.motion_duration = max(
+            0.5, 1.875 * delta / self.max_speed,
+            np.sqrt(5.774 * delta / self.max_acceleration),
+        )
+        self.motion_time = 0.0
+        self.settle_time = 0.0
+
+    def advance_motion(self, dt):
+        """Run at the MuJoCo physics rate so setpoints never jump at render frames."""
+        if self.motion_time < self.motion_duration:
+            self.motion_time = min(self.motion_duration, self.motion_time + dt)
+            u = self.motion_time / self.motion_duration
+            blend = 10*u**3 - 15*u**4 + 6*u**5
+            self.data.ctrl[:] = self.motion_start + blend * (self.motion_target-self.motion_start)
+            return
+        if not self.running:
+            return
+        self.settle_time += dt
+        joint_ids = self.model.actuator_trnid[self.arm_actuators, 0]
+        actual = self.data.qpos[self.model.jnt_qposadr[joint_ids]]
+        speed = self.data.qvel[self.model.jnt_dofadr[joint_ids]]
+        settled = (
+            np.max(np.abs(actual-self.motion_target[self.arm_actuators])) < 0.025
+            and np.max(np.abs(speed)) < 0.035
+        )
+        if self.settle_time >= 0.35 and settled:
+            self.samples.append(self.observation())
+            self.probe_index += 1
+            if self.probe_index == len(self.probes):
+                self.finish()
+            else:
+                self.start_motion(self.probes[self.probe_index])
+        elif self.settle_time > 4.0:
+            self.running = False
+            self.motion_duration = 0.0
+            self.status = "PAUSED — joint did not settle; inspect collision geometry."
 
     def action(self, action):
+        if isinstance(action, tuple) and action[0] == "speed":
+            self.max_speed = np.deg2rad(action[1])
+            self.start_motion(self.motion_target)
+            return
         self.running = False
+        self.motion_duration = 0.0
         if action == "calibrate":
             self.begin()
         elif action == "camera":
@@ -176,30 +239,13 @@ class CalibrationDemo:
             self.model.body_quat[self.camera] = self.quat
             self.model.site_pos[self.reference] = self.reference_origin
             self.scale, self.visible, self.blocked = 1.0, True, False
-            self.data.qpos[:] = self.home
-            self.data.qvel[:] = 0
-            self.data.ctrl[:] = self.home_ctrl
+            self.start_motion(self.home_ctrl)
             self.status = "UNCONFIGURED — challenge reset. Run calibration."
             self.result = "No calibration approved for this round."
-        if action != "calibrate":
-            # Hold current arm/base joints; the gripper uses a tendon actuator.
-            for i in range(self.model.nu):
-                if self.model.actuator_trntype[i] == mujoco.mjtTrn.mjTRN_JOINT:
-                    joint = self.model.actuator_trnid[i, 0]
-                    self.data.ctrl[i] = self.data.qpos[self.model.jnt_qposadr[joint]]
 
     def tick(self, dt):
         while self.actions:
             self.action(self.actions.popleft())
-        if self.running:
-            self.data.ctrl[:] = self.probes[self.probe_index]
-            self.probe_elapsed += dt
-            if self.probe_elapsed >= 0.8:
-                self.samples.append(self.observation())
-                self.probe_index += 1
-                self.probe_elapsed = 0.0
-                if self.probe_index == len(self.probes):
-                    self.finish()
         if self.visible:
             sensor, world = self.observation()
             scale, rotation, translation = self.estimate
@@ -214,6 +260,7 @@ class CalibrationDemo:
             f"**{self.status}**\n\n"
             f"Live tool alignment error: **{self.error_mm:.1f} mm**\n\n"
             f"Probe: {len(self.samples)}/14 · Tracking: {'visible' if self.visible else 'occluded'}\n\n"
+            f"Command speed cap: {np.rad2deg(self.max_speed):.0f}°/s · eased motion\n\n"
             f"{self.result}\n\n"
             "Green/red sphere = tool position reconstructed using the estimated calibration. "
             "Tracker observations are simulated. Fault notifications are injected ground truth; "

@@ -73,6 +73,7 @@ class MujocoViserScene:
         self.handles: dict[int, object] = {}
         self.site_handles: dict[int, object] = {}
         self.label_handles: dict[int, object] = {}
+        self.collision_handles: dict[int, object] = {}
         server.scene.set_up_direction("+z")
         hidden_geom_ids = {
             geom_id
@@ -180,9 +181,45 @@ class MujocoViserScene:
             plane_opacity=0.12,
             position=(0.0, 0.0, 0.002),
         )
+        # Draw the actual MuJoCo collision meshes and primitive bounding frames.
+        for geom_id in range(model.ngeom):
+            if not (model.geom_contype[geom_id] or model.geom_conaffinity[geom_id]):
+                continue
+            kind = int(model.geom_type[geom_id])
+            if kind == int(mujoco.mjtGeom.mjGEOM_PLANE):
+                continue
+            kwargs = dict(color=(40, 205, 245), wireframe=True, opacity=0.35,
+                          position=np.asarray(data.geom_xpos[geom_id]),
+                          wxyz=_rotation_wxyz(np.asarray(data.geom_xmat[geom_id])))
+            name = f"/collision/geom_{geom_id}"
+            if kind == int(mujoco.mjtGeom.mjGEOM_MESH):
+                mesh_id = int(model.geom_dataid[geom_id])
+                v0, vn = int(model.mesh_vertadr[mesh_id]), int(model.mesh_vertnum[mesh_id])
+                f0, fn = int(model.mesh_faceadr[mesh_id]), int(model.mesh_facenum[mesh_id])
+                handle = server.scene.add_mesh_simple(
+                    name, model.mesh_vert[v0:v0+vn], model.mesh_face[f0:f0+fn], **kwargs
+                )
+            else:
+                size = np.asarray(model.geom_size[geom_id]).copy()
+                if kind == int(mujoco.mjtGeom.mjGEOM_SPHERE):
+                    size[:] = size[0]
+                elif kind in {int(mujoco.mjtGeom.mjGEOM_CYLINDER), int(mujoco.mjtGeom.mjGEOM_CAPSULE)}:
+                    size = np.array((size[0], size[0], size[1] + (size[0] if kind == int(mujoco.mjtGeom.mjGEOM_CAPSULE) else 0)))
+                handle = server.scene.add_box(name, dimensions=2*size, **kwargs)
+            self.collision_handles[geom_id] = handle
+        self.collision_toggle = server.gui.add_checkbox("Show collision frames", initial_value=True)
 
     def update(self) -> None:
         with self.server.atomic():
+            touching = {
+                int(g) for contact in self.data.contact[:self.data.ncon]
+                if contact.dist < 0 for g in (contact.geom1, contact.geom2)
+            }
+            for geom_id, handle in self.collision_handles.items():
+                handle.position = np.asarray(self.data.geom_xpos[geom_id])
+                handle.wxyz = _rotation_wxyz(np.asarray(self.data.geom_xmat[geom_id]))
+                handle.visible = self.collision_toggle.value
+                handle.color = (255, 80, 55) if geom_id in touching else (40, 205, 245)
             for geom_id, handle in self.handles.items():
                 handle.position = np.asarray(self.data.geom_xpos[geom_id])
                 handle.wxyz = _rotation_wxyz(np.asarray(self.data.geom_xmat[geom_id]))
@@ -244,6 +281,8 @@ def run_browser(
         started = time.monotonic()
         # Advance a full render interval: the old loop ran physics ~16x too slowly.
         for _ in range(max(1, round((1.0 / 30.0) / model.opt.timestep))):
+            if demo is not None:
+                demo.advance_motion(model.opt.timestep)
             mujoco.mj_step(model, data)
         if demo is not None:
             demo.tick(1.0 / 30.0)

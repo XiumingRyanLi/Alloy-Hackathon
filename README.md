@@ -72,6 +72,22 @@ The camera mount aligns the D435i mesh's forward lens axis (+Z) toward the
 workspace. The corresponding MuJoCo camera uses its -Z viewing convention.
 The calibration panel uses the same camera coordinate frame.
 
+**Motion and collisions:** probe commands use a quintic ease-in/ease-out
+trajectory evaluated at every physics step, with an 8°/s default command speed
+cap and 15°/s² acceleration bound. The panel's speed slider permits 2–15°/s.
+Probe amplitudes are ±0.18 rad, and observations are collected only after the
+joints settle. Return-home motions use the same interpolation. A joint that
+cannot settle within four seconds pauses the run for inspection. Calibration
+therefore takes longer than the earlier step-command demonstration.
+
+**Show collision frames** displays native MuJoCo collision meshes and bounding
+frames for primitives; cyan becomes red when that geom is in penetrating
+contact. The table's simplified collision box follows the resized tabletop,
+and tripod legs/columns have active collision geometry. These frames describe
+the simplified physics model, not every decorative surface in the room GLB.
+The speed cap applies to commanded trajectories; measured servo motion can
+slightly overshoot it. Reset returns the arm home smoothly instead of teleporting.
+
 From the Mac, forward all three loopback-only services:
 
 ```bash

@@ -24,7 +24,7 @@ CONFIGURATIONS = {
     c.name: c for c in (
         Configuration("tidybot_corner", "TidyBot · corner tripod",
                       "stanford_tidybot/tidybot.xml", "base_link",
-                      (-0.45, -0.90, 0.0), (-1.15, -1.20, 1.65), 8081),
+                      (-0.85, -1.05, 0.0), (-1.65, -1.65, 1.65), 8081),
         Configuration("panda_corner", "Franka Panda · opposite tripod",
                       "franka_emika_panda/panda.xml", "link0",
                       (-0.65, -0.45, 0.45), (1.65, -1.65, 1.55), 8082),
@@ -41,6 +41,16 @@ def configure_room(room: RoomDefinition, config: Configuration) -> RoomDefinitio
         geom = root.find(f"geom[@name='{name}']")
         if geom is not None:
             root.remove(geom)
+    # Keep the active tabletop proxy aligned with the resized visual bed.
+    table = root.find("geom[@name='operating_table']")
+    table.set("pos", "0.28 -0.10 0.565")
+    table.set("size", "0.40 0.82 0.030")
+    support = root.find("geom[@name='operating_table_base']")
+    support.set("pos", "0.28 -0.10 0.2675")
+    support.set("size", "0.12 0.16 0.2675")
+    old_mount = root.find("geom[@name='or_robot_mount']")
+    old_mount.set("contype", "0")
+    old_mount.set("conaffinity", "0")
     tracker = root.find("body[@name='tracking_camera']")
     if tracker is None:
         raise ValueError("The tripod configurations require a room with an external camera")
@@ -67,16 +77,16 @@ def configure_room(room: RoomDefinition, config: Configuration) -> RoomDefinitio
         hub[2] = 0.85
         ET.SubElement(root, "geom", name=f"tripod_leg_{i}", type="cylinder",
                       fromto=" ".join(map(str, [*foot, *hub])), size="0.018",
-                      rgba="0.12 0.14 0.17 1", contype="0", conaffinity="0")
+                      rgba="0.12 0.14 0.17 1", contype="1", conaffinity="1")
         ET.SubElement(root, "geom", name=f"tripod_foot_{i}", type="sphere",
                       pos=" ".join(map(str, foot)), size="0.032",
-                      rgba="0.05 0.06 0.07 1", contype="0", conaffinity="0")
+                      rgba="0.05 0.06 0.07 1", contype="1", conaffinity="1")
     ET.SubElement(root, "geom", name="tripod_column", type="cylinder",
                   fromto=" ".join(map(str, [*position[:2], 0.65, *position])),
-                  size="0.016", rgba="0.22 0.24 0.27 1", contype="0", conaffinity="0")
+                  size="0.016", rgba="0.22 0.24 0.27 1", contype="1", conaffinity="1")
     ET.SubElement(root, "geom", name="tripod_head", type="sphere",
                   pos=" ".join(map(str, position - (0, 0, 0.035))), size="0.04",
-                  rgba="0.09 0.10 0.12 1", contype="0", conaffinity="0")
+                  rgba="0.09 0.10 0.12 1", contype="1", conaffinity="1")
     if config.mount[2] > 0:
         ET.SubElement(root, "geom", name="robot_pedestal", type="cylinder",
                       pos=f"{config.mount[0]} {config.mount[1]} {config.mount[2]/2}",
