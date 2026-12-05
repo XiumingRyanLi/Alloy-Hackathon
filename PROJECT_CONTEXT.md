@@ -4,10 +4,11 @@ Read this file before designing, coding, testing, or pitching the project.
 
 ## Product
 
-FrameSafe is an AI-assisted, simulation-tested preflight and recovery tool for
-robot-sensor integrations. It verifies that a robot and tracking sensor agree
-about units, coordinate frames, timing, calibration, and failure behaviour
-before the simulated robot is allowed to act.
+FrameSafe is an AI-assisted, simulation-tested commissioning, calibration, and
+recovery tool for robot-sensor integrations. It actively discovers how a robot
+and sensor relate, then verifies that they agree about units, coordinate frames,
+timing, calibration, and failure behaviour before the simulated robot is
+allowed to act.
 
 The hackathon implementation uses only an SO-101 digital twin. Do not connect,
 calibrate, torque-enable, or command the physical SO-101.
@@ -46,6 +47,53 @@ camera visibility, registration evidence, technical troubleshooting, and case
 documentation. It does not replace patient positioning, implant planning,
 registration performed under the product workflow, sterile technique, surgeon
 judgment, or the accountable clinical specialist.
+
+## Active calibration and adaptation
+
+FrameSafe must not assume that the engineer already knows the robot-to-sensor
+transform. In calibration mode it performs **active system identification** in
+simulation:
+
+1. Move the simulated robot through a small set of safe, informative probe
+   motions such as positive/negative translation and rotation on several axes.
+2. Record joint state, forward-kinematic tool pose, sensor observation,
+   timestamp, visibility, and confidence for every motion.
+3. Infer basic interface semantics: unit scale, axis permutation and sign,
+   handedness, latency, and whether the camera behaves as eye-in-hand or
+   eye-to-hand.
+4. Use a deterministic geometric solver to estimate the camera-to-robot or
+   hand-eye transform and report residual error and observability.
+5. Test the result on held-out motions that were not used during fitting.
+6. Approve the calibration only if residuals, coverage, freshness, and held-out
+   prediction errors satisfy the Device Contract.
+
+The simple intuition is: command `+X`, observe what changes in sensor space,
+then repeat across enough independent translations and rotations to identify
+the full relationship. One leftward motion is useful evidence but is not enough
+to determine a six-degree-of-freedom transform.
+
+The learning component should improve **which diagnostic motion or test to run
+next**, classify likely interface/configuration faults, and select a safe
+recovery. It must not hallucinate a transform and bypass geometric validation.
+Deterministic estimation and held-out checks remain the approval authority.
+
+Train and evaluate across randomized simulated configurations:
+
+- fixed external camera (eye-to-hand) and wrist camera (eye-in-hand);
+- randomized camera pose and robot placement;
+- metres, millimetres, and incorrect scale;
+- swapped, reversed, or left-handed axes;
+- quaternion-order and transform-direction errors;
+- latency, clock offset, dropped and reordered samples;
+- observation noise, outliers, and temporary occlusion;
+- camera movement after calibration;
+- fixed-reference movement;
+- insufficient or degenerate calibration motions.
+
+This is how FrameSafe becomes adaptable without claiming universal plug-and-play
+support: a new adapter supplies observations and capabilities, the active
+commissioning routine identifies the relationship, and the same evidence and
+validation protocol decides whether that configuration is usable.
 
 ## Bottleneck
 
@@ -175,6 +223,11 @@ Build one complete vertical slice:
 - one actual Antioch evaluation path;
 - one OpenAI diagnosis/report;
 - one minimal preflight interface.
+
+The primary live demo should also include one compact active-calibration run:
+start from an unknown simulated camera transform, collect several probe poses,
+solve the transform, reject an under-excited attempt, and pass a held-out motion
+after sufficient observations.
 
 Priority faults:
 

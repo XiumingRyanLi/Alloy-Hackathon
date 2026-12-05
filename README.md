@@ -1,11 +1,15 @@
 # FrameSafe
 
-FrameSafe is an AI-assisted, simulation-tested preflight and recovery tool for
-robot-sensor integrations.
+FrameSafe is an AI-assisted, simulation-tested commissioning, calibration, and
+recovery tool for robot-sensor integrations.
 
 It covers configuration as well as monitoring: declare the device contract,
 map frames, record calibration evidence, validate the integration in simulation,
 and approve a versioned configuration before simulated motion is enabled.
+
+In active calibration mode, the simulated robot performs informative probe
+motions, observes the sensor response, identifies units/axes/timing, solves the
+robot-to-camera transform geometrically, and verifies it on held-out motions.
 
 It tests whether units, coordinate frames, timing, calibration, and failure
 behaviour still mean what the robot expects. The hackathon demonstration uses
